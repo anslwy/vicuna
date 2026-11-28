@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { handlePanelRequest, panelUrl, parsePanelRequest, type PanelHost } from "../src/lib/pluginBridge.ts";
 
@@ -65,4 +66,9 @@ test("panel URLs only come from a well-formed server path", () => {
   assert.equal(panelUrl("http://h", "/plugin-panel/x/../../", "panel.html"), null);
   assert.equal(panelUrl("http://h", pb, "../install.json"), null);
   assert.equal(panelUrl("http://h", pb, ".env"), null);
+});
+
+test("SidePanel renders plugin tabs using t.title rather than explorerRootBase", () => {
+  const src = readFileSync(new URL("../src/lib/SidePanel.svelte", import.meta.url), "utf8");
+  assert.match(src, /const tabTitle = t\.kind === "files" \|\| t\.kind === "git" \? explorerRootBase \|\| t\.title : t\.title/);
 });

@@ -162,7 +162,7 @@
   ></div>
   <div class="side-tabs" data-testid="side-tabs" role="tablist" aria-label="Side panel tabs">
     {#each sideTabs as t (t.key)}
-      {@const tabTitle = t.kind === "files" || t.kind === "git" || t.kind === "plugin" ? explorerRootBase || t.title : t.title}
+      {@const tabTitle = t.kind === "files" || t.kind === "git" ? explorerRootBase || t.title : t.title}
       <!-- Files / Git follow the workspace: titled by its folder name, like terminal tabs -->
       <div
         class="side-tab {t.key === activeSideTab ? 'sel' : ''}"
@@ -170,7 +170,7 @@
         role="tab"
         aria-selected={t.key === activeSideTab}
         tabindex="0"
-        title={displayWorkspace(explorerRoot.trim()) || t.title}
+        title={t.kind === "files" || t.kind === "git" ? displayWorkspace(explorerRoot.trim()) || t.title : t.title}
         onkeydown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
