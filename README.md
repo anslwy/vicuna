@@ -13,11 +13,9 @@
   <a href="https://www.apache.org/licenses/LICENSE-2.0"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/anslwy/vicuna?style=flat-square"></a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/hero.jpg" alt="Vicuna Work mode showing a Lead session coordinating work on a remote server" width="900">
-</p>
+https://github.com/user-attachments/assets/c39c18fc-dd8b-48d8-b88d-20f9853b26ee
 
-https://github.com/user-attachments/assets/eb0ea123-c376-4297-bd26-5a47341e23db
+https://github.com/user-attachments/assets/9256a3a3-46de-4da6-9f33-43a63d70c2b6
 
 <p align="center"><a href="#install"><b>Install</b></a> · <a href="#why-vicuna">Why Vicuna</a> · <a href="#features">Features</a> · <a href="#headless-server-vicuna-cli">Headless server</a> · <a href="#architecture">Architecture</a></p>
 
