@@ -112,6 +112,33 @@
     "expected": "codex"
   },
   {
+    "fn": "workReplyModel",
+    "args": [
+      null,
+      "gemini-4-hydrogen-medium",
+      "agy@work"
+    ],
+    "expected": "agy/gemini-4-hydrogen-medium"
+  },
+  {
+    "fn": "workReplyModel",
+    "args": [
+      "agy/gemini-4-hydrogen-medium",
+      "gemini-4-hydrogen-medium",
+      "agy@work"
+    ],
+    "expected": "agy/gemini-4-hydrogen-medium"
+  },
+  {
+    "fn": "workReplyModel",
+    "args": [
+      null,
+      null,
+      "agy@work"
+    ],
+    "expected": "agy"
+  },
+  {
     "fn": "workerDoneMessage",
     "args": [
       {

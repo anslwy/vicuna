@@ -31,7 +31,8 @@ export function labelHarness(label: string | null | undefined): string | null {
   const l = label?.trim();
   if (!l) return null;
   const i = l.indexOf("/", l.startsWith("plugin:") ? l.indexOf("/") + 1 : 0);
-  return i > 0 ? l.slice(0, i) : l;
+  const harness = i > 0 ? l.slice(0, i) : l;
+  return harness.startsWith("agy@") ? "agy" : harness;
 }
 
 export const NO_WORKSPACE_LABEL = "No workspace";
@@ -124,15 +125,20 @@ export function handoffAt(
   if (!m || !isAssistantReply(m)) return null;
 
   let engine: { from: string; to: string } | undefined;
-  const toEngine = labelHarness(m.model);
-  if (toEngine) {
+  const toModel = m.model?.trim();
+  const toEngine = labelHarness(toModel);
+  if (toModel && toEngine) {
     for (let k = i - 1; k >= 0; k--) {
       const p = messages[k];
       if (!isAssistantReply(p)) continue;
-      const fromEngine = labelHarness(p.model);
-      if (!fromEngine) continue;
-      if (fromEngine !== toEngine) {
-        engine = { from: p.model as string, to: m.model as string };
+      const fromModel = p.model?.trim();
+      const fromEngine = labelHarness(fromModel);
+      if (!fromModel || !fromEngine) continue;
+      // Older secondary AGY account turns could leave the same model bare.
+      const sameLegacyAgyModel = (fromModel === fromEngine && toModel === `agy/${fromModel}`)
+        || (toModel === toEngine && fromModel === `agy/${toModel}`);
+      if (fromEngine !== toEngine && !sameLegacyAgyModel) {
+        engine = { from: fromModel, to: toModel };
       }
       break;
     }
