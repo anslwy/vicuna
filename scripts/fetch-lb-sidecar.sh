@@ -16,7 +16,7 @@
 
 set -eu
 
-PINNED_VERSION="v0.4.33"
+PINNED_VERSION="v0.4.34"
 VERSION="${LB_VERSION:-$PINNED_VERSION}"
 PINNED=1
 if [ "$VERSION" != "$PINNED_VERSION" ]; then PINNED=0; fi
@@ -49,14 +49,14 @@ case "$OS" in
   *) echo "fetch-lb-sidecar: unsupported OS: $OS" >&2; exit 1 ;;
 esac
 
-# Pinned SHA-256 per asset (v0.4.33, computed from the downloaded release assets).
+# Pinned SHA-256 per asset (v0.4.34, computed from the downloaded release assets).
 sha_for() {
   case "$1" in
-    live-browser-v0.4.33-darwin-arm64.tar.gz) echo "f09dc55fc87f89a8b3c0ce1c1a708ef6618ff32d04742ebea9c6275293e427c5" ;;
-    live-browser-v0.4.33-darwin-x86_64.tar.gz) echo "30839dd7eed72b496fbf80d7539f2a75675af814c6db43bfb0fb9b25f0898fc4" ;;
-    live-browser-v0.4.33-linux-x86_64.tar.gz) echo "c9924437d24d913ec8234215264948f8962173db11714aa2da085fc8fc38ab34" ;;
-    live-browser-v0.4.33-linux-aarch64.tar.gz) echo "dd322b6a71fca9b1911cf829fbed79879edd699ea056c38afbb8e9b3f8e2fb59" ;;
-    live-browser-v0.4.33-windows-x86_64.zip) echo "b7b4be97ca5ab6a0a06e7bedd71bc491153d341b6a55b5bf445fa32be85130c8" ;;
+    live-browser-v0.4.34-darwin-arm64.tar.gz) echo "83aca24ec9f76d5d93ffdf0d2bdcaa331d974d20e810258fa43f8e3cebcea481" ;;
+    live-browser-v0.4.34-darwin-x86_64.tar.gz) echo "f226b799c82ffa17cb2c93bc4b010f187fc1c38e3472adc67b1e3d5f6cb20ef0" ;;
+    live-browser-v0.4.34-linux-x86_64.tar.gz) echo "4298e239d343f40232e1445a8d03311117c61e14a8750dda5b1862c384c3cb82" ;;
+    live-browser-v0.4.34-linux-aarch64.tar.gz) echo "b2fffc91f8d0a1997e90053d11d6c09e706b13444bbff49e22df2a04254a67bc" ;;
+    live-browser-v0.4.34-windows-x86_64.zip) echo "1c9aa123c30902f6c69c9e35acc27c84add8d2d80b70246e9f106a1b901ccf3d" ;;
     *) echo "" ;;
   esac
 }
