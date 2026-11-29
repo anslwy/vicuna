@@ -126,10 +126,10 @@ impl PluginMcpServer {
     pub fn bundled_asset_names(&self) -> Vec<String> {
         let mut v = Vec::new();
         if let Some(a) = self.binaries.get(&crate::plugins::current_platform()) {
-            v.push(a.clone());
+            v.push(crate::plugins::installed_binary_name(a).to_string());
         }
         if let Some(n) = self.entrypoint.as_deref().and_then(|e| Path::new(e).file_name()).and_then(|f| f.to_str()) {
-            v.push(n.to_string());
+            v.push(crate::plugins::installed_binary_name(n).to_string());
         }
         v
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cardAction, filterCatalog, githubRepoUrl, safeImageUrl, type CatalogEntry } from "../src/lib/pluginCatalog.ts";
+import { cardAction, filterCatalog, formatDownloads, githubRepoUrl, pageOf, safeImageUrl, sortCatalog, type CatalogEntry } from "../src/lib/pluginCatalog.ts";
 
 const entry = (over: Partial<CatalogEntry> = {}): CatalogEntry => ({
   id: "lagoon", name: "Lagoon Themes", description: "Deep teal dark theme.", author: "anslwy", source: "anslwy/vicuna-theme-lagoon",
@@ -72,4 +72,31 @@ test("githubRepoUrl resolves GitHub sources and ignores local/non-GitHub sources
   ]) {
     assert.equal(githubRepoUrl(nonGh), null, String(nonGh));
   }
+});
+
+test("sort by downloads / recency, unknown stats last, ties by name", () => {
+  const list = [
+    entry({ id: "a", name: "Alpha", downloads: 10, updatedAt: "2026-11-01" }),
+    entry({ id: "b", name: "Beta", downloads: 500, addedAt: "2026-09-01" }),
+    entry({ id: "c", name: "Charlie" }),
+    entry({ id: "d", name: "Delta", downloads: 10, updatedAt: "2026-11-20T08:00:00Z" }),
+  ];
+  const ids = (s: Parameters<typeof sortCatalog>[1]) => sortCatalog(list, s).map((e) => e.id).join("");
+  assert.equal(ids("downloads"), "badc");
+  assert.equal(ids("recent"), "dabc");
+  assert.equal(ids("oldest"), "badc");
+  assert.equal(list.map((e) => e.id).join(""), "abcd", "input untouched");
+});
+
+test("pagination is 1-based, clamped, 6 per page", () => {
+  const xs = Array.from({ length: 13 }, (_, i) => i);
+  assert.deepEqual(pageOf(xs, 1), { items: [0, 1, 2, 3, 4, 5], page: 1, pages: 3 });
+  assert.deepEqual(pageOf(xs, 3).items, [12]);
+  assert.equal(pageOf(xs, 9).page, 3);
+  assert.equal(pageOf(xs, 0).page, 1);
+  assert.deepEqual(pageOf([], 2), { items: [], page: 1, pages: 1 });
+});
+
+test("download counts are compact", () => {
+  assert.deepEqual([0, 999, 1000, 1234, 12_345, 1_500_000, 2_000_000].map(formatDownloads), ["0", "999", "1k", "1.2k", "12k", "1.5M", "2M"]);
 });

@@ -785,6 +785,7 @@ async fn dispatch(
             bridge_plugins::action(st, cmd, args).await
         }
         "whisper_status" | "whisper_install" | "whisper_uninstall" => telegram::action(st, cmd, args).await,
+        "plugin_install_status" | "plugin_install_cancel" => crate::plugins::action(cmd, &args).await,
         "plugin_catalog" | "plugin_list" | "plugin_install" | "plugin_upgrade" | "plugin_uninstall" | "plugin_harness_consent" | "plugin_harness_revoke" | "plugin_mcp_consent" | "plugin_mcp_revoke" => {
             // plugin MCP servers that lose consent (revoke, uninstall, an
             // upgrade that changed their launch) are disconnected at once
@@ -1572,6 +1573,8 @@ pub const API_ACTIONS: &[&str] = &[
     "bridge_unpair",
     "plugin_catalog",
     "plugin_install",
+    "plugin_install_cancel",
+    "plugin_install_status",
     "plugin_list",
     "plugin_storage_get",
     "plugin_storage_keys",
