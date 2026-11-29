@@ -5014,10 +5014,13 @@
    *  so the ring hitting ~70% explains a compaction */
   const workCtx = $derived.by(() => {
     const c = activeChat;
-    if (!c || (c.mode ?? "chat") !== "work") return null;
+    if (composerMode !== "work") return null;
+    // Harness model picks don't report their context limit. A new session
+    // has no history to count, and the Chat model's window doesn't apply.
+    if (!c?.messages.length) return { used: 0, frac: null, model: workModel };
     const used = estimateWorkTokens(compactedHistory(c.messages));
     const win = ctxWindow > 0 ? ctxWindow : 32768;
-    return { used, win, frac: Math.min(1, used / win) };
+    return { used, frac: Math.min(1, used / win) };
   });
 
   /** total OpenRouter spend for the open Work session: sum of per-message
@@ -7835,6 +7838,32 @@
       </div>
     {/if}
 
+    {#if composerMode === "work"}
+      <WorkHeader
+        metersOnly={!activeChat?.messages.length}
+        sessionId={activeChat?.id}
+        workspace={activeChat?.workspace}
+        {workPathCopied}
+        onCopyPath={copyWorkPath}
+        {workEngineInfo}
+        {workEngineLabel}
+        {workEngineShort}
+        {workAccountLabel}
+        {sessionEngineMissing}
+        {workEngineList}
+        {workEngines}
+        {usageHoverEngine}
+        usageStore={usage.usageStore}
+        usageFetching={usage.usageFetching}
+        usageNow={usage.usageNow}
+        onPrimeUsage={usage.primeUsageHover}
+        onOpenUsage={() => void usage.openUsageModal()}
+        onRefreshUsage={(engine) => void usage.fetchUsageEngine(engine, { force: true })}
+        {workCtx}
+        {workSpent}
+      />
+    {/if}
+
     {#if !activeChat || activeChat.messages.length === 0}
       <EmptyStarter
         {pendingMode}
@@ -7846,30 +7875,6 @@
         onSuggestion={useSuggestion}
       />
     {:else}
-      {#if activeChat.mode === "work"}
-        <WorkHeader
-          sessionId={activeChat.id}
-          workspace={activeChat.workspace}
-          {workPathCopied}
-          onCopyPath={copyWorkPath}
-          {workEngineInfo}
-          {workEngineLabel}
-          {workEngineShort}
-          {workAccountLabel}
-          {sessionEngineMissing}
-          {workEngineList}
-          {workEngines}
-          {usageHoverEngine}
-          usageStore={usage.usageStore}
-          usageFetching={usage.usageFetching}
-          usageNow={usage.usageNow}
-          onPrimeUsage={usage.primeUsageHover}
-          onOpenUsage={() => void usage.openUsageModal()}
-          onRefreshUsage={(engine) => void usage.fetchUsageEngine(engine, { force: true })}
-          {workCtx}
-          {workSpent}
-        />
-      {/if}
       <div
         class="messages"
         bind:this={messagesEl}
