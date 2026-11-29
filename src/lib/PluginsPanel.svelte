@@ -8,7 +8,8 @@
   import { accountSummary, commandLine, consentPayload, pendingConsent, type PluginHarness } from "./pluginHarness";
   import { mcpConsentPayload, mcpLaunchLine, mcpStdioNote, pendingMcpConsent, secretsState, type PluginMcpServer } from "./pluginMcp";
   import PluginSecretsModal from "./PluginSecretsModal.svelte";
-  import { cardAction, filterCatalog, githubRepoUrl, KIND_LABEL, safeImageUrl, type Catalog, type CatalogEntry } from "./pluginCatalog";
+  import { newJobId, progressFraction, progressLabel, type InstallStatus } from "./installProgress";
+  import { cardAction, filterCatalog, formatDownloads, githubRepoUrl, KIND_LABEL, pageOf, safeImageUrl, sortCatalog, SORT_LABEL, type Catalog, type CatalogEntry, type CatalogSort } from "./pluginCatalog";
 
   let { plugins, activeThemeKey, onChanged, onUseTheme, onOpenPanel, onHarnessesChanged, onMcpChanged }: {
     onHarnessesChanged?: () => void;
@@ -156,6 +157,51 @@
     }
   }
 
+  // Running install/upgrade: polled for progress (bundled binaries can be
+  // tens of MB), cancellable until the server swaps the new files in.
+  let job = $state<{ id: string; status: InstallStatus | null; cancelling: boolean } | null>(null);
+  const CANCELLED = "installation cancelled";
+
+  async function runJob<T>(cmd: "plugin_install" | "plugin_upgrade", args: Record<string, unknown>): Promise<T> {
+    const id = newJobId();
+    job = { id, status: null, cancelling: false };
+    const poll = async () => {
+      try {
+        const st = await invokeOrBridge<InstallStatus | null>("plugin_install_status", { jobId: id });
+        if (st && job?.id === id) job.status = st;
+      } catch {
+        // a missed poll only delays the next update
+      }
+    };
+    const timer = setInterval(poll, 400);
+    try {
+      return await invokeOrBridge<T>(cmd, { ...args, jobId: id });
+    } finally {
+      clearInterval(timer);
+      if (job?.id === id) job = null;
+    }
+  }
+
+  async function cancelJob() {
+    if (!job || job.cancelling) return;
+    job.cancelling = true;
+    try {
+      const id = job.id;
+      const r = await invokeOrBridge<{ cancelled: boolean }>("plugin_install_cancel", { jobId: id });
+      // refused = already writing the plugin (or done): let it finish
+      if (!r?.cancelled && job?.id === id) job.cancelling = false;
+    } catch (e: any) {
+      error = e?.message ?? String(e);
+    }
+  }
+
+  /** a user cancel is not a failure: say so quietly */
+  function failed(e: any) {
+    const msg = e?.message ?? String(e);
+    if (msg.includes(CANCELLED)) notice = "Cancelled. Nothing was changed.";
+    else error = msg;
+  }
+
   /** the first list load: shown as "Loading…", never blocks Install */
   let listing = $state(false);
 
@@ -180,7 +226,21 @@
   let catalogLoading = $state(false);
   let catalogError = $state("");
   let query = $state("");
-  const shown = $derived(catalog ? filterCatalog(catalog.plugins, query) : []);
+  let sort = $state<CatalogSort>("downloads");
+  let page = $state(1);
+  const shown = $derived(catalog ? sortCatalog(filterCatalog(catalog.plugins, query), sort) : []);
+  const paged = $derived(pageOf(shown, page));
+  // a new search or order starts from the first page
+  $effect(() => {
+    void query;
+    void sort;
+    page = 1;
+  });
+  const shortDate = (iso: string) => {
+    const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
+    // a bare date is a calendar day: show it in UTC so it can't shift a day
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", ...(iso.length === 10 ? { timeZone: "UTC" } : {}) });
+  };
   const installedById = $derived(new Map(plugins.map((p) => [p.id, p])));
 
   async function loadCatalog(refresh = false) {
@@ -205,13 +265,13 @@
     busy = `install:${e.id}`;
     error = notice = "";
     try {
-      const p = await invokeOrBridge<InstalledPlugin>("plugin_install", { source: e.source });
+      const p = await runJob<InstalledPlugin>("plugin_install", { source: e.source });
       notice = `Installed ${p.name} ${p.version}.`;
       askConsent(p);
       onChanged(await invokeOrBridge<InstalledPlugin[]>("plugin_list", {}));
       await loadCatalog();
     } catch (err: any) {
-      error = err?.message ?? String(err);
+      failed(err);
     } finally {
       busy = null;
     }
@@ -223,13 +283,13 @@
     busy = "install";
     error = notice = "";
     try {
-      const p = await invokeOrBridge<InstalledPlugin>("plugin_install", { source: s });
+      const p = await runJob<InstalledPlugin>("plugin_install", { source: s });
       notice = `Installed ${p.name} ${p.version}.`;
       askConsent(p);
       source = "";
       onChanged(await invokeOrBridge<InstalledPlugin[]>("plugin_list", {}));
     } catch (e: any) {
-      error = e?.message ?? String(e);
+      failed(e);
     } finally {
       busy = null;
     }
@@ -239,7 +299,7 @@
     busy = `upgrade:${p.id}`;
     error = notice = "";
     try {
-      const r = await invokeOrBridge<InstalledPlugin & { changed: boolean; previousVersion: string }>("plugin_upgrade", { id: p.id });
+      const r = await runJob<InstalledPlugin & { changed: boolean; previousVersion: string }>("plugin_upgrade", { id: p.id });
       notice = r.changed
         ? r.previousVersion === r.version ? `${r.name} updated (still ${r.version}).` : `${r.name} upgraded ${r.previousVersion} → ${r.version}.`
         : `${r.name} is up to date (${r.version}).`;
@@ -248,7 +308,7 @@
       onChanged(await invokeOrBridge<InstalledPlugin[]>("plugin_list", {}));
       if (catalog) void loadCatalog();
     } catch (e: any) {
-      error = e?.message ?? String(e);
+      failed(e);
     } finally {
       busy = null;
     }
@@ -285,10 +345,26 @@
   {#if view === "explore"}
     <div class="pl-row">
       <input class="pl-input pl-search" data-testid="plugin-search" placeholder="Search plugins" bind:value={query} spellcheck="false" autocomplete="off" />
+      <label class="pl-sort">
+        <span class="pl-muted">Sort by</span>
+        <select class="pl-input pl-sort-select" data-testid="plugin-sort" bind:value={sort}>
+          {#each Object.entries(SORT_LABEL) as [k, label] (k)}<option value={k}>{label}</option>{/each}
+        </select>
+      </label>
       <button class="pl-btn" data-testid="plugin-catalog-refresh" disabled={catalogLoading} onclick={() => loadCatalog(true)} title="Fetch the index again">{catalogLoading ? "Loading…" : "Refresh"}</button>
     </div>
     {#if error}<div class="pl-err" data-testid="plugin-error">{error}</div>{/if}
     {#if notice}<div class="pl-note" data-testid="plugin-notice">{notice}</div>{/if}
+    {#if job}
+      {@const frac = progressFraction(job.status)}
+      <div class="pl-progress" data-testid="plugin-progress">
+        <div class="pl-progress-top">
+          <span class="pl-progress-label">{job.cancelling ? "Cancelling…" : progressLabel(job.status)}</span>
+          <button class="pl-btn" data-testid="plugin-install-cancel" disabled={job.cancelling || job.status?.phase === "Installing"} onclick={cancelJob}>Cancel</button>
+        </div>
+        <div class="pl-bar" class:indeterminate={frac === null}><div class="pl-bar-fill" style:width={frac === null ? undefined : `${frac * 100}%`}></div></div>
+      </div>
+    {/if}
     {#if catalogError}
       <div class="pl-err" data-testid="plugin-catalog-error">Couldn't load the plugin index: {catalogError}</div>
     {:else if !catalog}
@@ -297,7 +373,7 @@
       <div class="pl-muted" data-testid="plugin-catalog-empty">{query.trim() ? "No plugins match your search." : "The index has no plugins yet."}</div>
     {:else}
       <div class="pl-grid">
-        {#each shown as e (e.id)}
+        {#each paged.items as e (e.id)}
           {@const act = cardAction(e)}
           {@const shot = safeImageUrl(e.screenshot)}
           {@const icon = safeImageUrl(e.icon)}
@@ -311,6 +387,12 @@
                 <div class="pl-card-title">
                   <span class="pl-name">{e.name}</span>
                   <span class="pl-ver">by {e.author}</span>
+                  {#if e.downloads != null || e.updatedAt || e.addedAt}
+                    <span class="pl-stats" data-testid="plugin-card-stats-{e.id}">
+                      {#if e.downloads != null}<span title="{e.downloads.toLocaleString()} downloads">↓ {formatDownloads(e.downloads)}</span>{/if}
+                      {#if e.updatedAt || e.addedAt}<span title={e.updatedAt ? "Latest release" : "Listed"}>{e.updatedAt ? "Updated" : "Added"} {shortDate((e.updatedAt || e.addedAt)!)}</span>{/if}
+                    </span>
+                  {/if}
                 </div>
                 <span class="pl-spacer"></span>
                 {#if act === "install"}
@@ -367,6 +449,13 @@
           </div>
         {/each}
       </div>
+      {#if paged.pages > 1}
+        <nav class="pl-pager" aria-label="Plugin pages" data-testid="plugin-pager">
+          <button class="pl-btn" data-testid="plugin-page-prev" disabled={paged.page <= 1} onclick={() => (page = paged.page - 1)} aria-label="Previous page">‹ Prev</button>
+          <span class="pl-muted pl-page-info" data-testid="plugin-page-info">Page {paged.page} of {paged.pages} · {shown.length} plugins</span>
+          <button class="pl-btn" data-testid="plugin-page-next" disabled={paged.page >= paged.pages} onclick={() => (page = paged.page + 1)} aria-label="Next page">Next ›</button>
+        </nav>
+      {/if}
       <p class="pl-muted pl-foot">From the <a href="https://github.com/anslwy/vicuna-plugins" target="_blank" rel="noopener noreferrer">Vicuna plugin index</a>{#if catalog.skipped} · {catalog.skipped} invalid {catalog.skipped === 1 ? "entry" : "entries"} hidden{/if}. Plugins are made by their authors; install only what you trust.</p>
     {/if}
   {:else}
@@ -377,6 +466,16 @@
   </form>
   {#if error}<div class="pl-err" data-testid="plugin-error">{error}</div>{/if}
   {#if notice}<div class="pl-note" data-testid="plugin-notice">{notice}</div>{/if}
+    {#if job}
+      {@const frac = progressFraction(job.status)}
+      <div class="pl-progress" data-testid="plugin-progress">
+        <div class="pl-progress-top">
+          <span class="pl-progress-label">{job.cancelling ? "Cancelling…" : progressLabel(job.status)}</span>
+          <button class="pl-btn" data-testid="plugin-install-cancel" disabled={job.cancelling || job.status?.phase === "Installing"} onclick={cancelJob}>Cancel</button>
+        </div>
+        <div class="pl-bar" class:indeterminate={frac === null}><div class="pl-bar-fill" style:width={frac === null ? undefined : `${frac * 100}%`}></div></div>
+      </div>
+    {/if}
 
   <div class="pl-head">Installed</div>
   {#if plugins.length === 0}
@@ -553,6 +652,19 @@
   .pl-err { color: var(--err-text); background: var(--err-bg); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; word-break: break-word; }
   .pl-note { color: var(--text); background: var(--hover); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
   .pl-head { font-weight: 600; font-size: 13px; margin-top: 4px; }
+  .pl-sort { display: flex; align-items: center; gap: 6px; font-size: 12.5px; flex: none; }
+  .pl-sort-select { width: auto; flex: none; cursor: pointer; }
+  .pl-stats { display: flex; gap: 8px; color: var(--muted-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .pl-pager { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .pl-page-info { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .pl-progress { background: var(--hover); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+  .pl-progress-top { display: flex; align-items: center; gap: 8px; }
+  .pl-progress-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pl-bar { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; position: relative; }
+  .pl-bar-fill { height: 100%; background: var(--accent); transition: width 0.3s ease; }
+  .pl-bar.indeterminate .pl-bar-fill { width: 30%; position: absolute; animation: pl-slide 1.2s ease-in-out infinite; }
+  @keyframes pl-slide { from { left: -30%; } to { left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { .pl-bar.indeterminate .pl-bar-fill { animation: none; width: 100%; opacity: 0.5; } }
   .pl-item { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
   .pl-item-top { display: flex; align-items: center; gap: 8px; }
   .pl-name { font-weight: 600; }

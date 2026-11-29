@@ -23,13 +23,21 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST: &str = "vicuna-plugin.json";
 const GITHUB_API: &str = "https://api.github.com";
 const MAX_MANIFEST: usize = 256 * 1024;
+/// Cap on a downloaded (or local) binary asset as fetched: raw, or `.gz`.
 const MAX_BINARY: usize = 64 * 1024 * 1024;
+/// Cap on a `.gz` binary asset once decompressed. Runtimes such as a bun
+/// `--compile` build land at 100–125 MiB, which gzip roughly halves.
+const MAX_BINARY_UNPACKED: usize = 256 * 1024 * 1024;
+/// Cap on all binaries of one install together (bridge + up to 8 MCP
+/// servers), so a plugin can't make the server hold gigabytes in memory.
+const MAX_BINARIES_TOTAL: usize = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Accent {
@@ -255,6 +263,34 @@ pub(crate) fn valid_rel_path(p: &str) -> bool {
         && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
 }
 
+/// The file name a binary asset is installed under in `bin/`: a gzipped
+/// asset (`name.gz`) is unpacked to `name`.
+pub(crate) fn installed_binary_name(asset: &str) -> &str {
+    match asset.strip_suffix(".gz") {
+        Some(base) if !base.is_empty() => base,
+        _ => asset,
+    }
+}
+
+/// Turn a fetched binary asset into what lands in `bin/`: `.gz` assets are
+/// decompressed (capped at `MAX_BINARY_UNPACKED`), everything else is kept.
+fn unpack_binary(asset: &str, bytes: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+    let name = installed_binary_name(asset);
+    if name == asset {
+        return Ok((asset.to_string(), bytes));
+    }
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(bytes.as_slice())
+        .take(MAX_BINARY_UNPACKED as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("{asset}: not a valid gzip file ({e})"))?;
+    if out.len() > MAX_BINARY_UNPACKED {
+        return Err(format!("{asset}: unpacks to more than {} MB", MAX_BINARY_UNPACKED / (1024 * 1024)));
+    }
+    Ok((name.to_string(), out))
+}
+
 pub(crate) fn valid_asset_name(p: &str) -> bool {
     let p = p.trim();
     !p.is_empty()
@@ -452,6 +488,112 @@ fn github_token() -> Option<String> {
     (out.status.success() && !t.is_empty()).then_some(t)
 }
 
+// ---- install jobs: progress + cancel for plugin_install / plugin_upgrade ----
+
+/// One running install/upgrade, keyed by the window's `jobId`. Bundled
+/// binaries can be tens of MB, so the window polls `plugin_install_status`
+/// and may call `plugin_install_cancel`. Cancelling is safe at any point
+/// before the staged folder swap: nothing is written until then.
+#[derive(Default)]
+pub struct InstallJob {
+    phase: std::sync::Mutex<String>,
+    done: std::sync::atomic::AtomicU64,
+    total: std::sync::atomic::AtomicU64,
+    cancelled: std::sync::atomic::AtomicBool,
+    /// set (under the phase lock) right before the folder swap: from then on
+    /// cancel is refused, so a cancel can never be reported for an install
+    /// that still lands
+    committed: std::sync::atomic::AtomicBool,
+}
+
+impl InstallJob {
+    fn set_phase(&self, phase: impl Into<String>) {
+        *self.phase.lock().unwrap() = phase.into();
+    }
+    /// Request a cancel; false once the install has committed.
+    fn cancel(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut phase = self.phase.lock().unwrap();
+        if self.committed.load(SeqCst) {
+            return false;
+        }
+        self.cancelled.store(true, SeqCst);
+        *phase = "Cancelling".into();
+        true
+    }
+    fn snapshot(&self) -> Value {
+        use std::sync::atomic::Ordering::Relaxed;
+        let total = self.total.load(Relaxed);
+        json!({"phase": self.phase.lock().unwrap().clone(), "done": self.done.load(Relaxed),
+               "total": (total > 0).then_some(total), "cancelled": self.cancelled.load(Relaxed)})
+    }
+}
+
+static JOBS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Arc<InstallJob>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+tokio::task_local! {
+    static JOB: Arc<InstallJob>;
+}
+
+const CANCELLED: &str = "installation cancelled";
+
+fn job_phase(phase: impl Into<String>) {
+    let _ = JOB.try_with(|j| j.set_phase(phase));
+}
+
+fn job_check() -> Result<(), String> {
+    match JOB.try_with(|j| j.cancelled.load(std::sync::atomic::Ordering::Relaxed)) {
+        Ok(true) => Err(CANCELLED.into()),
+        _ => Ok(()),
+    }
+}
+
+/// The point of no return before writing the plugin folder: fails if a
+/// cancel already landed, else blocks any later cancel.
+fn job_commit() -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    match JOB.try_with(|j| {
+        let mut phase = j.phase.lock().unwrap();
+        if j.cancelled.load(SeqCst) {
+            return false;
+        }
+        j.committed.store(true, SeqCst);
+        *phase = "Installing".into();
+        true
+    }) {
+        Ok(false) => Err(CANCELLED.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Removes a job from `JOBS` however its install ends, including when the
+/// request future is dropped mid-install (client gone).
+struct JobGuard(String);
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if let Ok(mut jobs) = JOBS.lock() {
+            jobs.remove(&self.0);
+        }
+    }
+}
+
+/// Run an install/upgrade under `job_id` (if given) so its progress can be
+/// polled and it can be cancelled. Ids already running are refused.
+async fn with_job<F: std::future::Future<Output = Result<Value, String>>>(job_id: Option<String>, f: F) -> Result<Value, String> {
+    let Some(id) = job_id.filter(|i| !i.is_empty() && i.len() <= 64) else { return f.await };
+    let job = Arc::new(InstallJob::default());
+    {
+        let mut jobs = JOBS.lock().unwrap();
+        if jobs.contains_key(&id) {
+            return Err(format!("install job {id} is already running"));
+        }
+        jobs.insert(id.clone(), job.clone());
+    }
+    let _guard = JobGuard(id);
+    JOB.scope(job, f).await
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("vicuna-plugins")
@@ -484,6 +626,66 @@ async fn get_capped(c: &reqwest::Client, url: &str, accept: &str, token: Option<
         return Err(format!("{url}: file is larger than {} KB", cap / 1024));
     }
     Ok(Some(bytes.to_vec()))
+}
+
+/// Client for binary downloads: no total timeout (a 64 MB asset on a slow
+/// link takes minutes), but a stalled connection still fails.
+fn binary_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("vicuna-plugins")
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Download a binary asset in chunks, reporting progress to the current
+/// install job and stopping as soon as it is cancelled.
+async fn get_binary(url: &str, asset: &str, token: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    job_check()?;
+    job_phase(format!("Downloading {asset}"));
+    let mut req = binary_client()?.get(url).header("Accept", "application/octet-stream");
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    let mut resp = req.send().await.map_err(|e| format!("{url}: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("{url}: HTTP {}", resp.status()));
+    }
+    let len = resp.content_length();
+    if len.is_some_and(|n| n as usize > MAX_BINARY) {
+        return Err(format!("{asset}: file is larger than {} MB", MAX_BINARY / (1024 * 1024)));
+    }
+    let _ = JOB.try_with(|j| {
+        j.done.store(0, Relaxed);
+        j.total.store(len.unwrap_or(0), Relaxed);
+    });
+    let mut out = Vec::with_capacity(len.unwrap_or(0) as usize);
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("{asset}: {e}"))? {
+        job_check()?;
+        out.extend_from_slice(&chunk);
+        if out.len() > MAX_BINARY {
+            return Err(format!("{asset}: file is larger than {} MB", MAX_BINARY / (1024 * 1024)));
+        }
+        let _ = JOB.try_with(|j| j.done.store(out.len() as u64, Relaxed));
+    }
+    Ok(Some(out))
+}
+
+/// Unpack off the async runtime (gunzip of a 100+ MB binary takes a moment).
+async fn unpack_binary_async(asset: &str, bytes: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+    job_check()?;
+    if installed_binary_name(asset) != asset {
+        job_phase(format!("Unpacking {asset}"));
+    }
+    let a = asset.to_string();
+    let r = tokio::task::spawn_blocking(move || unpack_binary(&a, bytes)).await.map_err(|e| e.to_string())?;
+    job_check()?;
+    r
 }
 
 /// Where a plugin's other files come from: the same place its manifest did.
@@ -615,7 +817,7 @@ async fn fetch_bridge_binary(m: &Manifest, src: &FileSrc) -> Result<Option<(Stri
                 return Err("bridge binary exceeds 64 MB limit".into());
             }
             let fname = bin_path.file_name().and_then(|f| f.to_str()).unwrap_or("bridge").to_string();
-            Ok(Some((fname, bytes)))
+            unpack_binary_async(&fname, bytes).await.map(Some)
         }
         FileSrc::Release { assets, token } => {
             let asset_name = b.binaries.get(&plat).ok_or_else(|| {
@@ -626,11 +828,10 @@ async fn fetch_bridge_binary(m: &Manifest, src: &FileSrc) -> Result<Option<(Stri
                 .find(|(n, _)| n == asset_name)
                 .map(|(_, u)| u.clone())
                 .ok_or_else(|| format!("release asset {asset_name} not found"))?;
-            let c = client()?;
-            let bytes = get_capped(&c, &url, "application/octet-stream", token.as_deref(), MAX_BINARY)
+            let bytes = get_binary(&url, asset_name, token.as_deref())
                 .await?
                 .ok_or_else(|| format!("release asset {asset_name} returned 404"))?;
-            Ok(Some((asset_name.clone(), bytes)))
+            unpack_binary_async(asset_name, bytes).await.map(Some)
         }
         FileSrc::Branch { .. } => {
             Err("bridge plugins require a GitHub release with platform binaries (or a local folder install)".into())
@@ -660,17 +861,18 @@ async fn fetch_mcp_binaries(m: &Manifest, src: &FileSrc) -> Result<Vec<(String, 
                 if bytes.len() > MAX_BINARY {
                     return Err(format!("MCP server {}: binary exceeds 64 MB limit", s.id));
                 }
-                (p.file_name().and_then(|f| f.to_str()).unwrap_or(&s.id).to_string(), bytes)
+                let fname = p.file_name().and_then(|f| f.to_str()).unwrap_or(&s.id).to_string();
+                unpack_binary_async(&fname, bytes).await.map_err(|e| if e == CANCELLED { e } else { format!("MCP server {}: {e}", s.id) })?
             }
             FileSrc::Release { assets, token } => {
                 let asset = s.binaries.get(&plat)
                     .ok_or_else(|| format!("MCP server {}: no binary for platform {plat}", s.id))?;
                 let url = assets.iter().find(|(n, _)| n == asset).map(|(_, u)| u.clone())
                     .ok_or_else(|| format!("MCP server {}: release asset {asset} not found", s.id))?;
-                let bytes = get_capped(&client()?, &url, "application/octet-stream", token.as_deref(), MAX_BINARY)
+                let bytes = get_binary(&url, asset, token.as_deref())
                     .await?
                     .ok_or_else(|| format!("MCP server {}: release asset {asset} returned 404", s.id))?;
-                (asset.clone(), bytes)
+                unpack_binary_async(asset, bytes).await.map_err(|e| if e == CANCELLED { e } else { format!("MCP server {}: {e}", s.id) })?
             }
             FileSrc::Branch { .. } | FileSrc::BaseUrl(_) => {
                 return Err(format!("MCP server {}: bundled binaries need a GitHub release (or a local folder install)", s.id));
@@ -681,8 +883,16 @@ async fn fetch_mcp_binaries(m: &Manifest, src: &FileSrc) -> Result<Vec<(String, 
             Some(_) => {}
             None => out.push((name, bytes)),
         }
+        check_binaries_total(&out)?;
     }
     Ok(out)
+}
+
+fn check_binaries_total(bins: &[(String, Vec<u8>)]) -> Result<(), String> {
+    if bins.iter().map(|(_, b)| b.len()).sum::<usize>() > MAX_BINARIES_TOTAL {
+        return Err(format!("the plugin's binaries add up to more than {} MB", MAX_BINARIES_TOTAL / (1024 * 1024)));
+    }
+    Ok(())
 }
 
 /// Every executable a plugin installs into `bin/` (bridge + MCP servers).
@@ -694,6 +904,7 @@ async fn fetch_binaries(m: &Manifest, src: &FileSrc) -> Result<Vec<(String, Vec<
             Some(_) => {}
             None => out.push((name, bytes)),
         }
+        check_binaries_total(&out)?;
     }
     Ok(out)
 }
@@ -705,8 +916,12 @@ fn write_plugin(m: &Manifest, source: &str, files: &[(String, Vec<u8>)], binarie
     let root = plugins_dir()?;
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let dir = root.join(&m.id);
-    let stage = root.join(format!(".{}.staging-{}", m.id, std::process::id()));
-    let old = root.join(format!(".{}.old-{}", m.id, std::process::id()));
+    // unique per install: two windows installing the same plugin at once
+    // must not delete each other's staging folder mid-write
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stage = root.join(format!(".{}.staging-{}-{n}", m.id, std::process::id()));
+    let old = root.join(format!(".{}.old-{}-{n}", m.id, std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(stage.join("files")).map_err(|e| e.to_string())?;
     let result = (|| -> Result<(), String> {
@@ -801,14 +1016,14 @@ pub fn bridge_binary_path(id: &str, spec: &BridgeSpec) -> Option<PathBuf> {
     let bin_dir = dir.join("bin");
     let plat = current_platform();
     if let Some(asset) = spec.binaries.get(&plat) {
-        let p = bin_dir.join(asset);
+        let p = bin_dir.join(installed_binary_name(asset));
         if p.is_file() {
             return Some(p);
         }
     }
     if let Some(ep) = &spec.entrypoint {
-        if let Some(fname) = Path::new(ep).file_name() {
-            let p = bin_dir.join(fname);
+        if let Some(fname) = Path::new(ep).file_name().and_then(|f| f.to_str()) {
+            let p = bin_dir.join(installed_binary_name(fname));
             if p.is_file() {
                 return Some(p);
             }
@@ -936,14 +1151,18 @@ pub fn list() -> Value {
 }
 
 pub async fn install(source: &str) -> Result<Value, String> {
+    job_phase("Fetching manifest");
     let (m, src) = fetch_manifest(source).await?;
     if let Some((_, i)) = read_installed(&m.id) {
         if i.source.trim() != source.trim() {
             return Err(format!("a plugin with id {:?} is already installed from {} — uninstall it first", m.id, i.source));
         }
     }
+    job_check()?;
+    job_phase("Fetching files");
     let files = fetch_files(&m, &src).await?;
     let binaries = fetch_binaries(&m, &src).await?;
+    job_commit()?;
     write_plugin(&m, source, &files, &binaries)?;
     let (m, i) = read_installed(&m.id).ok_or("install failed")?;
     Ok(entry(&m, &i))
@@ -951,12 +1170,16 @@ pub async fn install(source: &str) -> Result<Value, String> {
 
 pub async fn upgrade(id: &str) -> Result<Value, String> {
     let (old, info) = read_installed(id).ok_or_else(|| format!("plugin {id} is not installed"))?;
+    job_phase("Fetching manifest");
     let (m, src) = fetch_manifest(&info.source).await?;
     if m.id != old.id {
         return Err(format!("the source now publishes plugin {:?}, not {:?}", m.id, old.id));
     }
+    job_check()?;
+    job_phase("Fetching files");
     let files = fetch_files(&m, &src).await?;
     let binaries = fetch_binaries(&m, &src).await?;
+    job_commit()?;
     let pdir = plugins_dir()?.join(id);
     let dir = pdir.join("files");
     let files_changed = files.iter().any(|(n, b)| std::fs::read(dir.join(n)).ok().as_deref() != Some(b.as_slice()));
@@ -1071,6 +1294,29 @@ pub struct CatalogEntry {
     pub tags: Vec<String>,
     #[serde(rename = "minVicuna", skip_serializing_if = "Option::is_none")]
     pub min_vicuna: Option<String>,
+    /// Stats filled by the index repo's scheduled job (release-asset download
+    /// total, latest release / first listing). Display + sorting only: an
+    /// invalid value reads as unknown instead of dropping the entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloads: Option<u64>,
+    #[serde(rename = "updatedAt", skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(rename = "addedAt", skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<String>,
+}
+
+/// `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ` (UTC), so dates sort as strings.
+fn index_date(v: &Value) -> Option<String> {
+    let s = v.as_str()?;
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| r.into_iter().all(|i| b[i].is_ascii_digit());
+    let day = b.len() >= 10 && digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10);
+    let ok = match b.len() {
+        10 => day,
+        20 => day && b[10] == b'T' && digits(11..13) && b[13] == b':' && digits(14..16) && b[16] == b':' && digits(17..19) && b[19] == b'Z',
+        _ => false,
+    };
+    ok.then(|| s.to_string())
 }
 
 /// Images may only come from GitHub over https (no other hosts, no
@@ -1137,7 +1383,9 @@ fn parse_entry(v: &Value) -> Result<CatalogEntry, String> {
     if name.contains('\n') || author.contains('\n') {
         return Err("name/author must be one line".into());
     }
-    Ok(CatalogEntry { id, name, description, author, source: format!("{owner}/{repo}"), kinds, icon, screenshot, tags, min_vicuna })
+    let downloads = v["downloads"].as_u64().filter(|n| *n < 1 << 53);
+    let (updated_at, added_at) = (index_date(&v["updatedAt"]), index_date(&v["addedAt"]));
+    Ok(CatalogEntry { id, name, description, author, source: format!("{owner}/{repo}"), kinds, icon, screenshot, tags, min_vicuna, downloads, updated_at, added_at })
 }
 
 /// Parse a whole index: `{"version": 1, "plugins": [...]}`. Bad entries
@@ -1221,8 +1469,18 @@ pub async fn action(cmd: &str, args: &Value) -> Result<Value, String> {
     match cmd {
         "plugin_list" => Ok(list()),
         "plugin_catalog" => catalog(args.get("refresh").and_then(|v| v.as_bool()).unwrap_or(false)).await,
-        "plugin_install" => install(&s("source")?).await,
-        "plugin_upgrade" => upgrade(&s("id")?).await,
+        "plugin_install" => with_job(s("jobId").ok(), install(&s("source")?)).await,
+        "plugin_upgrade" => with_job(s("jobId").ok(), upgrade(&s("id")?)).await,
+        // progress of a running install/upgrade (null once it has finished)
+        "plugin_install_status" => {
+            let job = JOBS.lock().unwrap().get(&s("jobId")?).cloned();
+            Ok(job.map(|j| j.snapshot()).unwrap_or(Value::Null))
+        }
+        "plugin_install_cancel" => {
+            // false when unknown/finished, or already committed to the swap
+            let job = JOBS.lock().unwrap().get(&s("jobId")?).cloned();
+            Ok(json!({"cancelled": job.is_some_and(|j| j.cancel())}))
+        }
         "plugin_uninstall" => uninstall(&s("id")?),
         "plugin_harness_consent" => {
             let id = s("id")?;
@@ -1690,6 +1948,121 @@ mod tests {
         assert_eq!(crate::plugin_mcp::consented_servers().len(), 1);
         action("plugin_uninstall", &json!({"id": "binmcp"})).await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn gz(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(bytes).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn index_stats_are_optional_and_never_drop_an_entry() {
+        let base = json!({"id": "x", "name": "X", "description": "d", "author": "a", "source": "me/x", "kinds": ["theme"]});
+        let mut v = base.clone();
+        v["downloads"] = json!(1234);
+        v["updatedAt"] = json!("2026-11-20T08:00:00Z");
+        v["addedAt"] = json!("2026-10-01");
+        let e = parse_entry(&v).unwrap();
+        assert_eq!((e.downloads, e.updated_at.as_deref(), e.added_at.as_deref()), (Some(1234), Some("2026-11-20T08:00:00Z"), Some("2026-10-01")));
+        for (k, bad) in [("downloads", json!(-1)), ("downloads", json!("9")), ("updatedAt", json!("yesterday")),
+                         ("updatedAt", json!("2026-11-20 08:00")), ("addedAt", json!("2026-1-01")), ("addedAt", json!(5))] {
+            let mut v = base.clone();
+            v[k] = bad;
+            let e = parse_entry(&v).unwrap();
+            assert!(e.downloads.is_none() && e.updated_at.is_none() && e.added_at.is_none(), "{k}");
+        }
+        let j = serde_json::to_value(parse_entry(&base).unwrap()).unwrap();
+        assert!(j.get("downloads").is_none() && j.get("updatedAt").is_none());
+    }
+
+    #[test]
+    fn gzipped_binaries_unpack_under_their_base_name() {
+        assert_eq!(installed_binary_name("img-mcp.gz"), "img-mcp");
+        assert_eq!(installed_binary_name("img-mcp.exe.gz"), "img-mcp.exe");
+        assert_eq!(installed_binary_name("img-mcp"), "img-mcp");
+        assert_eq!(installed_binary_name(".gz"), ".gz");
+        assert_eq!(unpack_binary("tool.gz", gz(b"BIN")).unwrap(), ("tool".to_string(), b"BIN".to_vec()));
+        // raw assets are kept byte-for-byte, even when they happen to be gzip
+        assert_eq!(unpack_binary("tool", gz(b"BIN")).unwrap(), ("tool".to_string(), gz(b"BIN")));
+        assert!(unpack_binary("tool.gz", b"not gzip".to_vec()).unwrap_err().contains("not a valid gzip"));
+        // a small bomb past the unpacked cap is refused (zeros compress ~1000:1)
+        let bomb = gz(&vec![0u8; MAX_BINARY_UNPACKED + 1]);
+        assert!(bomb.len() < MAX_BINARY);
+        assert!(unpack_binary("tool.gz", bomb).unwrap_err().contains("unpacks to more than 256 MB"));
+    }
+
+    #[tokio::test]
+    async fn binary_download_reports_progress_and_cancels() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // a server that sends 1 KB, then stalls before the remaining 3 KB
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut c, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = c.read(&mut buf).await;
+            c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n").await.unwrap();
+            c.write_all(&[7u8; 1024]).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let _ = c.write_all(&[7u8; 3072]).await;
+        });
+        let url = format!("http://127.0.0.1:{port}/a");
+        let dl = tokio::spawn(with_job(Some("job-1".into()), async move {
+            get_binary(&url, "tool.gz", None).await.map(|b| json!(b.map(|b| b.len())))
+        }));
+        // progress shows the first chunk against the known total
+        let mut st = Value::Null;
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            st = action("plugin_install_status", &json!({"jobId": "job-1"})).await.unwrap();
+            if st["done"].as_u64() == Some(1024) { break; }
+        }
+        assert_eq!((st["phase"].as_str(), st["done"].as_u64(), st["total"].as_u64()), (Some("Downloading tool.gz"), Some(1024), Some(4096)), "{st}");
+        assert!(with_job(Some("job-1".into()), async { Ok(Value::Null) }).await.unwrap_err().contains("already running"));
+        let c = action("plugin_install_cancel", &json!({"jobId": "job-1"})).await.unwrap();
+        assert_eq!(c["cancelled"].as_bool(), Some(true));
+        assert_eq!(dl.await.unwrap().unwrap_err(), CANCELLED);
+        // finished jobs are gone
+        assert_eq!(action("plugin_install_status", &json!({"jobId": "job-1"})).await.unwrap(), Value::Null);
+        assert_eq!(action("plugin_install_cancel", &json!({"jobId": "job-1"})).await.unwrap()["cancelled"].as_bool(), Some(false));
+    }
+
+    #[tokio::test]
+    async fn commit_point_and_dropped_installs_never_leak_or_lie() {
+        // a cancel before the commit wins; after it, cancel is refused
+        let job = Arc::new(InstallJob::default());
+        assert!(job.cancel());
+        assert_eq!(JOB.scope(job, async { job_commit() }).await.unwrap_err(), CANCELLED);
+        let job = Arc::new(InstallJob::default());
+        JOB.scope(job.clone(), async { job_commit() }).await.unwrap();
+        assert!(!job.cancel(), "no cancel once the folder swap may start");
+        assert_eq!(job.snapshot()["cancelled"].as_bool(), Some(false));
+        // a dropped request future still frees its id
+        let fut = with_job(Some("job-drop".into()), std::future::pending::<Result<Value, String>>());
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(20), fut).await;
+        assert_eq!(action("plugin_install_status", &json!({"jobId": "job-drop"})).await.unwrap(), Value::Null);
+        // too many binaries in one install are refused
+        let big = vec![("a".to_string(), vec![0u8; MAX_BINARIES_TOTAL / 2]), ("b".to_string(), vec![0u8; MAX_BINARIES_TOTAL / 2 + 1])];
+        assert!(check_binaries_total(&big).unwrap_err().contains("add up to more than 512 MB"));
+    }
+
+    #[tokio::test]
+    async fn gzipped_mcp_binary_installs_and_resolves() {
+        let root = std::env::temp_dir().join(format!("vicuna-gzbin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("img-mcp.gz"), gz(b"BIN-gz")).unwrap();
+        let m: Manifest = serde_json::from_value(json!({"id": "gzmcp", "name": "Gz", "version": "1", "mcpServers": [
+            {"id": "img", "type": "stdio", "binaries": {current_platform(): "img-mcp.gz"}}]})).unwrap();
+        let bins = fetch_mcp_binaries(&m, &FileSrc::Local(root.clone())).await.unwrap();
+        assert_eq!(bins, vec![("img-mcp".to_string(), b"BIN-gz".to_vec())]);
+        // the installed (unpacked) file is what launch + consent resolve
+        std::fs::write(root.join("bin").join("img-mcp"), b"BIN-gz").unwrap();
+        let p = crate::plugin_mcp::resolve_bundled_binary(&root, &m.mcp_servers[0]).unwrap();
+        assert_eq!(p, root.join("bin").join("img-mcp"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

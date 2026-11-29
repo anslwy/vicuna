@@ -19,6 +19,10 @@ export type CatalogEntry = {
   /** same id installed from another source */
   conflict: boolean;
   compatible: boolean;
+  /** stats from the index's scheduled job; absent = unknown */
+  downloads?: number;
+  updatedAt?: string;
+  addedAt?: string;
 };
 export type Catalog = { url: string; plugins: CatalogEntry[]; skipped: number; ageSecs: number; vicunaVersion: string };
 
@@ -73,4 +77,40 @@ export function githubRepoUrl(source: unknown): string | null {
   const ok = (p: string) => p.length > 0 && p !== "." && p !== ".." && /^[a-zA-Z0-9._-]+$/.test(p);
   if (!ok(owner) || !ok(repo)) return null;
   return `https://github.com/${owner}/${repo}`;
+}
+
+export type CatalogSort = "downloads" | "recent" | "oldest";
+export const SORT_LABEL: Record<CatalogSort, string> = { downloads: "Most downloads", recent: "Most recent", oldest: "Least recent" };
+export const PAGE_SIZE = 6;
+
+/** Last activity: latest release, else first listing (ISO strings sort as text). */
+const activity = (e: CatalogEntry) => e.updatedAt || e.addedAt || "";
+
+/** Sorted copy. Entries missing the stat always go last, ties by name. */
+export function sortCatalog(list: CatalogEntry[], sort: CatalogSort): CatalogEntry[] {
+  const byName = (a: CatalogEntry, b: CatalogEntry) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  return [...list].sort((a, b) => {
+    if (sort === "downloads") {
+      const da = a.downloads ?? -1, db = b.downloads ?? -1;
+      return db - da || byName(a, b);
+    }
+    const ta = activity(a), tb = activity(b);
+    if (!ta || !tb) return (ta ? -1 : 0) + (tb ? 1 : 0) || byName(a, b);
+    const c = sort === "recent" ? tb.localeCompare(ta) : ta.localeCompare(tb);
+    return c || byName(a, b);
+  });
+}
+
+/** One page (1-based, clamped) plus the page count (≥ 1). */
+export function pageOf<T>(list: T[], page: number, size = PAGE_SIZE): { items: T[]; page: number; pages: number } {
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const p = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  return { items: list.slice((p - 1) * size, p * size), page: p, pages };
+}
+
+/** "1.2k" style download count. */
+export function formatDownloads(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
