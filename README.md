@@ -96,10 +96,10 @@ Edit files in CodeMirror with Vim mode and Markdown preview, or open an integrat
 <tr>
 <td width="40%" valign="middle">
 <h3>Consent-first plugins &amp; custom themes</h3>
-Browse Explore for themes, sandboxed panels, messaging bridges, and third-party ACP harnesses. Vicuna asks you to approve the exact command before launching a plugin harness.
+Browse Explore for themes, sandboxed panels, messaging bridges, MCP plugins, and third-party ACP harnesses. Vicuna asks you to approve the exact command before launching a plugin harness.
 </td>
 <td width="60%">
-<img src="docs/assets/plugins-explore.jpg" alt="Explore marketplace for Vicuna plugins and themes" width="100%" />
+<img src="docs/assets/plugins-explore.jpg" alt="Vicuna Explore showing the Excalidraw Canvas and Context7 MCP plugins alongside Slack and Pomodoro Timer" width="100%" />
 </td>
 </tr>
 </table>
