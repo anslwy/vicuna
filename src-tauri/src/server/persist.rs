@@ -109,6 +109,8 @@ pub fn work_reply_model(reported: Option<&str>, picked: Option<&str>, engine: &s
     if let Some(r) = reported.map(str::trim).filter(|r| !r.is_empty()) {
         return r.to_string();
     }
+    // AGY reports the same harness prefix for every account.
+    let engine = if engine.starts_with(crate::agy_accounts::ENGINE_PREFIX) { "agy" } else { engine };
     let Some(p) = picked.map(str::trim).filter(|p| !p.is_empty()) else {
         return engine.to_string();
     };

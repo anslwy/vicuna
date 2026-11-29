@@ -124,12 +124,14 @@ export function workReplyModel(
   const r = reported?.trim();
   if (r) return r;
   const p = picked?.trim();
-  if (!p) return engine;
+  // AGY reports the same harness prefix for every account.
+  const labelEngine = engine.startsWith("agy@") ? "agy" : engine;
+  if (!p) return labelEngine;
   // fx/agy ids that are not already engine-prefixed get the engine prefix to
   // keep them apart from the Codex engine's own `codex/<model>`
   if (engine.startsWith("plugin:")) return `${isAccountEngine(engine) ? engine : engine.slice(7).split("/")[1] || engine}/${p}`;
   if (engine.startsWith("claude@") || engine.startsWith("codex@")) return `${engine}/${p}`;
-  return engine === "claude" || engine === "codex" || engine === "fx" || engine === "agy" || engine === "pi" ? `${engine}/${p}` : p;
+  return labelEngine === "claude" || labelEngine === "codex" || labelEngine === "fx" || labelEngine === "agy" || labelEngine === "pi" ? `${labelEngine}/${p}` : p;
 }
 
 /** Harnesses whose usage popup shows a subscription quota. OpenCode and pi

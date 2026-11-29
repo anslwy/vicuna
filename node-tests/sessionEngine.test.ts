@@ -44,6 +44,24 @@ test("compaction does not create a handoff within the same harness", () => {
   assert.equal(handoffAt(messages, 3), null);
 });
 
+test("legacy secondary AGY labels do not create a harness handoff for the same model", () => {
+  const model = "gemini-4-hydrogen-medium";
+  const reply = (model: string, workspace = "/repo/alpha") => ({ role: "assistant", model, workspace });
+  const messages = [
+    reply(`agy/${model}`),
+    reply(model),
+    reply(`agy/${model}`),
+    reply("agy@work"),
+    reply(`agy/${model}`, "/repo/beta"),
+    reply("claude/opus", "/repo/beta")
+  ];
+  assert.equal(handoffAt(messages, 1), null);
+  assert.equal(handoffAt(messages, 2), null);
+  assert.equal(handoffAt(messages, 3), null);
+  assert.deepEqual(handoffAt(messages, 4), { workspace: { from: "/repo/alpha", to: "/repo/beta" } });
+  assert.deepEqual(handoffAt(messages, 5), { engine: { from: `agy/${model}`, to: "claude/opus" } });
+});
+
 test("a harness handoff after compaction starts from the previous Work reply", () => {
   const messages = [
     { role: "assistant", model: "agy/gemini-4-neon-medium" },
