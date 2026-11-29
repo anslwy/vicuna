@@ -49,6 +49,15 @@ Run Claude Code, Codex, Antigravity, OpenCode, <code>fx</code>, <code>pi</code>,
 </tr>
 <tr>
 <td width="40%" valign="middle">
+<h3>Remote-ready work</h3>
+Ask any session to check a saved Vicuna server: it lists recent and active sessions, shows what is still running, and reads the latest history. Keep working from your phone while turns continue after the laptop closes.
+</td>
+<td width="60%">
+<img src="docs/assets/remote-ready.jpg" alt="Work session checking active and recent sessions on a saved Deck Remote Server" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="40%" valign="middle">
 <h3>Lead-agent orchestration &amp; usage meter</h3>
 Promote a session to Lead so it can delegate subtasks to workers across harnesses and receive completion reports automatically. The Lead can check subscription quotas when choosing a harness, and you can see those quotas in the usage meter.
 </td>
