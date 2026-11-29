@@ -50,7 +50,7 @@ Run Claude Code, Codex, Antigravity, OpenCode, <code>fx</code>, <code>pi</code>,
 <tr>
 <td width="40%" valign="middle">
 <h3>Remote-ready work</h3>
-Ask any session to check a saved Vicuna server: it lists recent and active sessions, shows what is still running, and reads the latest history. Keep working from your phone while turns continue after the laptop closes.
+Ask a Work session with remote access to check what is running on a saved Vicuna server and catch up on recent session history. Turns on the server keep running when you close your laptop.
 </td>
 <td width="60%">
 <img src="docs/assets/remote-ready.jpg" alt="Work session checking active and recent sessions on a saved Deck Remote Server" width="100%" />
