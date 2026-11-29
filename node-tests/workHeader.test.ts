@@ -61,12 +61,15 @@ test("WorkHeader top workspace trigger pill toggles popover without copying", ()
   assert.equal(toggleBody.includes("copyText"), false, "togglePopover never writes to clipboard");
 });
 
-test("ChatApp passes activeChat.id as sessionId to WorkHeader", () => {
+test("ChatApp shares WorkHeader between the empty Work starter and an active Work session", () => {
   const start = chatApp.indexOf("<WorkHeader");
   assert.ok(start >= 0, "ChatApp renders WorkHeader");
   const end = chatApp.indexOf("/>", start);
   const usage = chatApp.slice(start, end);
-  assert.ok(usage.includes("sessionId={activeChat.id}"), "ChatApp passes sessionId={activeChat.id} to WorkHeader");
+  assert.ok(chatApp.slice(0, start).trimEnd().endsWith('{#if composerMode === "work"}'));
+  assert.ok(usage.includes("metersOnly={!activeChat?.messages.length}"));
+  assert.ok(usage.includes("sessionId={activeChat?.id}"));
+  assert.ok(workHeader.includes("{#if !metersOnly}"), "empty Work hides the session-specific controls");
 });
 
 test("WorkHeader banner does not create a stacking context above collapsed-rail or explorer toggle", () => {

@@ -11,6 +11,7 @@
   type UsageCacheEntry = { report: WorkUsageReport | null; error: string | null; at: number };
 
   let {
+    metersOnly,
     sessionId,
     workspace,
     workPathCopied,
@@ -32,6 +33,7 @@
     workCtx,
     workSpent
   }: {
+    metersOnly: boolean;
     sessionId?: string | null;
     workspace: string | null | undefined;
     workPathCopied: boolean;
@@ -50,7 +52,7 @@
     onPrimeUsage: () => void;
     onOpenUsage: () => void;
     onRefreshUsage: (engine: string) => void;
-    workCtx: { used: number; win: number; frac: number } | null;
+    workCtx: { used: number; frac: number } | { used: number; frac: null; model: string | null } | null;
     workSpent: number;
   } = $props();
 
@@ -121,56 +123,58 @@
 </script>
 
 <div class="work-banner" data-testid="work-banner">
-  <span class="work-badge">Work</span>
-  {#if hasPopover}
-    <span class="ctx-wrap work-path-wrap" class:pinned={popoverPinned} bind:this={pathWrapEl}>
-      <button
-        type="button"
-        class="work-path-btn"
-        data-testid="work-path"
-        aria-expanded={popoverPinned}
-        aria-label={wsFull ? `Workspace path: ${wsFull}. Click to toggle details.` : "Session details. Click to toggle."}
-        onclick={togglePopover}
-      >
-        <span class="work-path-label">{wsLabel}</span>
-      </button>
-      <span class="ctx-popup work-path-popup" data-testid="work-path-popup">
-        {#if trimmedSessionId}
-          <span class="work-path-popup-section" data-testid="work-session-id-section">
-            <span class="work-path-popup-head">
-              <span class="work-path-popup-title">Session ID</span>
-              <button
-                type="button"
-                class="usage-hover-refresh work-path-copy-btn"
-                class:copied={sessionIdCopied}
-                data-testid="work-session-id-copy"
-                onclick={(e) => { e.stopPropagation(); copySessionId(trimmedSessionId); }}
-              >{sessionIdCopied ? "Copied" : "Copy"}</button>
+  {#if !metersOnly}
+    <span class="work-badge">Work</span>
+    {#if hasPopover}
+      <span class="ctx-wrap work-path-wrap" class:pinned={popoverPinned} bind:this={pathWrapEl}>
+        <button
+          type="button"
+          class="work-path-btn"
+          data-testid="work-path"
+          aria-expanded={popoverPinned}
+          aria-label={wsFull ? `Workspace path: ${wsFull}. Click to toggle details.` : "Session details. Click to toggle."}
+          onclick={togglePopover}
+        >
+          <span class="work-path-label">{wsLabel}</span>
+        </button>
+        <span class="ctx-popup work-path-popup" data-testid="work-path-popup">
+          {#if trimmedSessionId}
+            <span class="work-path-popup-section" data-testid="work-session-id-section">
+              <span class="work-path-popup-head">
+                <span class="work-path-popup-title">Session ID</span>
+                <button
+                  type="button"
+                  class="usage-hover-refresh work-path-copy-btn"
+                  class:copied={sessionIdCopied}
+                  data-testid="work-session-id-copy"
+                  onclick={(e) => { e.stopPropagation(); copySessionId(trimmedSessionId); }}
+                >{sessionIdCopied ? "Copied" : "Copy"}</button>
+              </span>
+              <code class="work-path-full" data-testid="work-session-id">{trimmedSessionId}</code>
             </span>
-            <code class="work-path-full" data-testid="work-session-id">{trimmedSessionId}</code>
-          </span>
-        {/if}
-        {#if wsFull}
-          <span class="work-path-popup-section" data-testid="work-path-section">
-            <span class="work-path-popup-head">
-              <span class="work-path-popup-title">{wsIsScratch ? "Scratch directory" : "Workspace directory"}</span>
-              <button
-                type="button"
-                class="usage-hover-refresh work-path-copy-btn"
-                class:copied={workPathCopied}
-                data-testid="work-path-copy"
-                onclick={(e) => { e.stopPropagation(); onCopyPath(wsFull); }}
-              >{workPathCopied ? "Copied" : "Copy"}</button>
+          {/if}
+          {#if wsFull}
+            <span class="work-path-popup-section" data-testid="work-path-section">
+              <span class="work-path-popup-head">
+                <span class="work-path-popup-title">{wsIsScratch ? "Scratch directory" : "Workspace directory"}</span>
+                <button
+                  type="button"
+                  class="usage-hover-refresh work-path-copy-btn"
+                  class:copied={workPathCopied}
+                  data-testid="work-path-copy"
+                  onclick={(e) => { e.stopPropagation(); onCopyPath(wsFull); }}
+                >{workPathCopied ? "Copied" : "Copy"}</button>
+              </span>
+              <code class="work-path-full" data-testid="work-path-full">{wsFull}</code>
             </span>
-            <code class="work-path-full" data-testid="work-path-full">{wsFull}</code>
-          </span>
-        {/if}
+          {/if}
+        </span>
       </span>
-    </span>
-  {:else}
-    <span class="work-path work-path-empty" data-testid="work-path">{wsLabel}</span>
+    {:else}
+      <span class="work-path work-path-empty" data-testid="work-path">{wsLabel}</span>
+    {/if}
+    <span class="work-badge engine-badge" data-testid="work-engine-badge" data-engine={engineId(workEngineInfo)} title={workEngineInfo?.installed ? `${workEngineLabel} ${workEngineInfo.version ?? ""} — ${workEngineInfo.path ?? ""}` : (workEngineInfo?.missing ?? `${workEngineLabel} not found`)}>{#if workEngineInfo && !sessionEngineMissing}<EngineIcon id={engineId(workEngineInfo)} {workEngineList} />{/if}{sessionEngineMissing ? `no ${sessionEngineMissing}` : workEngineInfo ? (workEngineInfo.installed ? (workAccountLabel ? workEngineShort : engineId(workEngineInfo)) : `no ${engineId(workEngineInfo)}`) : "…"}</span>
   {/if}
-  <span class="work-badge engine-badge" data-testid="work-engine-badge" data-engine={engineId(workEngineInfo)} title={workEngineInfo?.installed ? `${workEngineLabel} ${workEngineInfo.version ?? ""} — ${workEngineInfo.path ?? ""}` : (workEngineInfo?.missing ?? `${workEngineLabel} not found`)}>{#if workEngineInfo && !sessionEngineMissing}<EngineIcon id={engineId(workEngineInfo)} {workEngineList} />{/if}{sessionEngineMissing ? `no ${sessionEngineMissing}` : workEngineInfo ? (workEngineInfo.installed ? (workAccountLabel ? workEngineShort : engineId(workEngineInfo)) : `no ${engineId(workEngineInfo)}`) : "…"}</span>
   <span class="hdr-meters">
   {#if usageHoverEngine}
     {@const hov = usageStore[usageHoverEngine]}
@@ -240,14 +244,23 @@
     </span>
   {/if}
   {#if workCtx}
-    {@const pct = Math.round(workCtx.frac * 100)}
-    <span class="ctx-wrap" data-testid="ctx-ring" role="img" aria-label={`Context usage ${pct}%, ${workCtx.used.toLocaleString()} tokens`}>
+    {@const pct = workCtx.frac === null ? null : Math.round(workCtx.frac * 100)}
+    <span class="ctx-wrap" data-testid="ctx-ring" role="img" aria-label={`Context usage ${pct === null ? "limit unknown" : `${pct}%`}, ${workCtx.used.toLocaleString()} tokens`}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
         <circle cx="9" cy="9" r="7" fill="none" stroke="var(--border-2)" stroke-width="2.5" />
-        <circle cx="9" cy="9" r="7" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray={`${(workCtx.frac * 43.98).toFixed(1)} 44`} transform="rotate(-90 9 9)" />
+        {#if workCtx.frac !== null}
+          <circle cx="9" cy="9" r="7" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray={`${(workCtx.frac * 43.98).toFixed(1)} 44`} transform="rotate(-90 9 9)" />
+        {/if}
       </svg>
       <span class="ctx-popup" data-testid="ctx-popup">
-        <span class="ctx-row"><span>Usage</span><span>{pct}%</span></span>
+        {#if workCtx.frac === null}
+          <span class="ctx-row"><span>Limit</span><span>Unknown</span></span>
+          {#if workCtx.model}
+            <span class="ctx-row"><span>Model</span><span class="ctx-model">{workCtx.model}</span></span>
+          {/if}
+        {:else}
+          <span class="ctx-row"><span>Usage</span><span>{pct}%</span></span>
+        {/if}
         <span class="ctx-row"><span>Tokens</span><span>{workCtx.used.toLocaleString()}</span></span>
         <span class="ctx-row"><span>Spent</span><span data-testid="ctx-spent">${workSpent.toFixed(2)}</span></span>
       </span>
@@ -268,7 +281,6 @@
   .ctx-wrap { position: relative; display: inline-flex; cursor: default; }
   .usage-meter-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; background: none; cursor: pointer; }
   .usage-meter-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 50%; }
-  .usage-hover { width: 320px; padding: 12px 16px; }
   .usage-hover::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
   .usage-hover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); padding-bottom: 8px; }
   .usage-hover-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -291,6 +303,8 @@
   .usage-tone-warn { color: #b45309; }
   .usage-tone-low { color: var(--danger); }
   .ctx-popup { display: none; position: absolute; right: 0; top: calc(100% + 8px); background: var(--card); border: 1px solid var(--border-2); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.14); padding: 10px 14px; z-index: 30; min-width: 170px; }
+  .ctx-popup.usage-hover { box-sizing: border-box; width: 350px; max-width: calc(100cqi - 88px); min-width: 0; padding: 12px 16px; }
+  .ctx-model { min-width: 0; overflow-wrap: anywhere; text-align: right; }
   .ctx-wrap:hover .ctx-popup, .ctx-wrap:focus-within .ctx-popup { display: block; }
   .ctx-row { display: flex; justify-content: space-between; gap: 24px; font-size: 13px; color: var(--text); padding: 2px 0; font-variant-numeric: tabular-nums; }
   .ctx-row span:first-child { color: var(--muted-2); }
