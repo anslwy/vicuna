@@ -9,7 +9,7 @@
   import { mcpConsentPayload, mcpLaunchLine, mcpStdioNote, pendingMcpConsent, secretsState, type PluginMcpServer } from "./pluginMcp";
   import PluginSecretsModal from "./PluginSecretsModal.svelte";
   import { newJobId, progressFraction, progressLabel, type InstallStatus } from "./installProgress";
-  import { cardAction, filterCatalog, formatDownloads, githubRepoUrl, KIND_LABEL, pageOf, safeImageUrl, sortCatalog, SORT_LABEL, type Catalog, type CatalogEntry, type CatalogSort } from "./pluginCatalog";
+  import { cardAction, filterCatalog, formatDownloads, githubRepoUrl, KIND_LABEL, PAGE_SIZE, pageOf, safeImageUrl, sortCatalog, SORT_LABEL, type Catalog, type CatalogEntry, type CatalogSort } from "./pluginCatalog";
 
   let { plugins, activeThemeKey, onChanged, onUseTheme, onOpenPanel, onHarnessesChanged, onMcpChanged }: {
     onHarnessesChanged?: () => void;
@@ -385,20 +385,13 @@
               <div class="pl-item-top">
                 {#if icon}<img class="pl-icon" src={icon} alt="" loading="lazy" referrerpolicy="no-referrer" />{/if}
                 <div class="pl-card-title">
-                  <span class="pl-name">{e.name}</span>
+                  <span class="pl-name" title={e.name}>{e.name}</span>
                   <span class="pl-ver">by {e.author}</span>
-                  {#if e.downloads != null || e.updatedAt || e.addedAt}
-                    <span class="pl-stats" data-testid="plugin-card-stats-{e.id}">
-                      {#if e.downloads != null}<span title="{e.downloads.toLocaleString()} downloads">↓ {formatDownloads(e.downloads)}</span>{/if}
-                      {#if e.updatedAt || e.addedAt}<span title={e.updatedAt ? "Latest release" : "Listed"}>{e.updatedAt ? "Updated" : "Added"} {shortDate((e.updatedAt || e.addedAt)!)}</span>{/if}
-                    </span>
-                  {/if}
                 </div>
                 <span class="pl-spacer"></span>
                 {#if act === "install"}
                   <button class="pl-btn primary" data-testid="plugin-card-install-{e.id}" disabled={!!busy} onclick={() => installEntry(e)}>{busy === `install:${e.id}` ? "Installing…" : "Install"}</button>
                 {:else if act === "upgrade" && inst}
-                  <span class="pl-badge ok" data-testid="plugin-card-installed-{e.id}">Installed · v{e.installed}</span>
                   <button class="pl-btn" data-testid="plugin-card-upgrade-{e.id}" disabled={!!busy} onclick={() => upgrade(inst)}>{busy === `upgrade:${e.id}` ? "Checking…" : "Upgrade"}</button>
                 {:else if act === "conflict"}
                   <span class="pl-badge" title="A plugin with this id is installed from another source">Installed from elsewhere</span>
@@ -406,16 +399,26 @@
                   <span class="pl-badge" title="Update Vicuna to install this plugin">Needs Vicuna {e.minVicuna}</span>
                 {/if}
               </div>
+              {#if (act === "upgrade" && inst) || e.downloads != null || e.updatedAt || e.addedAt}
+                <!-- each item is unbreakable; the row may only wrap between items -->
+                <div class="pl-stats" data-testid="plugin-card-stats-{e.id}">
+                  {#if act === "upgrade" && inst}<span class="pl-badge ok pl-stat" data-testid="plugin-card-installed-{e.id}">Installed · v{e.installed}</span>{/if}
+                  {#if e.downloads != null}<span class="pl-stat" title="{e.downloads.toLocaleString()} downloads">↓ {formatDownloads(e.downloads)}</span>{/if}
+                  {#if e.updatedAt || e.addedAt}<span class="pl-stat" title={e.updatedAt ? "Latest release" : "Listed"}>{e.updatedAt ? "Updated" : "Added"} {shortDate((e.updatedAt || e.addedAt)!)}</span>{/if}
+                </div>
+              {/if}
               <div class="pl-muted pl-card-desc" title={e.description}>{e.description}</div>
               <div class="pl-card-foot">
-                <div class="pl-tags">
+                <div class="pl-tags pl-tags-line" title={[...e.kinds.map((k) => KIND_LABEL[k] ?? k), ...e.tags].join(", ")}>
                   {#each e.kinds as k (k)}<span class="pl-kind">{KIND_LABEL[k] ?? k}</span>{/each}
                   {#each e.tags as t (t)}<span class="pl-tag">{t}</span>{/each}
+                </div>
+                <div class="pl-card-src">
                   <span class="pl-src" title={e.source}>
                     {#if repoUrl}
                       <a class="pl-src-link" href={repoUrl} target="_blank" rel="noopener noreferrer" title="Open {e.source} on GitHub" data-testid="plugin-card-repo-{e.id}">
                         <svg class="pl-gh" width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-                        <span class="pl-src-text">{e.source}</span>
+                        <span class="pl-src-text" title={e.source}>{e.source}</span>
                       </a>
                     {:else}
                       {e.source}
@@ -448,6 +451,10 @@
             </div>
           </div>
         {/each}
+        {#if paged.pages > 1}
+          <!-- keep a short last page as tall as a full one: the pager stays put -->
+          {#each Array(PAGE_SIZE - paged.items.length) as _, i (i)}<div class="pl-card pl-card-filler" aria-hidden="true"></div>{/each}
+        {/if}
       </div>
       {#if paged.pages > 1}
         <nav class="pl-pager" aria-label="Plugin pages" data-testid="plugin-pager">
@@ -654,7 +661,9 @@
   .pl-head { font-weight: 600; font-size: 13px; margin-top: 4px; }
   .pl-sort { display: flex; align-items: center; gap: 6px; font-size: 12.5px; flex: none; }
   .pl-sort-select { width: auto; flex: none; cursor: pointer; }
-  .pl-stats { display: flex; gap: 8px; color: var(--muted-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .pl-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted-2); font-size: 11.5px; font-variant-numeric: tabular-nums; min-height: 1.5em; margin-top: -2px; }
+  .pl-stat { white-space: nowrap; flex: none; }
+  .pl-stats .pl-badge { padding: 1px 7px; font-size: 11px; }
   .pl-pager { display: flex; align-items: center; justify-content: center; gap: 10px; }
   .pl-page-info { font-size: 12.5px; font-variant-numeric: tabular-nums; }
   .pl-progress { background: var(--hover); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
@@ -687,7 +696,13 @@
   .pl-count { font-size: 11px; color: var(--muted); }
   .pl-search { font-family: inherit; font-size: 13px; }
   .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
-  .pl-card { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+  /* fixed height (in em so it follows the font size): cards line up and a
+     page change never moves the pager */
+  .pl-card { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; height: 16em; }
+  /* quick actions in a card: one row, scrolls sideways instead of growing the card */
+  .pl-card .pl-themes { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .pl-card .pl-themes > * { flex: none; }
+  .pl-card-filler { visibility: hidden; }
   .pl-card-body { flex: 1; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
   .pl-card-desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 3em; }
   .pl-card-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -699,7 +714,11 @@
   .pl-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .pl-kind { font-size: 11px; font-weight: 600; color: var(--accent-fg); background: var(--accent); border-radius: 6px; padding: 1px 7px; }
   .pl-tag { font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 6px; padding: 1px 7px; }
-  .pl-tags .pl-src { flex: 1; min-width: 0; display: flex; justify-content: flex-end; }
+  /* one line of tags, clipped with a fade; the full list is in the tooltip */
+  .pl-tags-line { flex-wrap: nowrap; overflow: hidden; mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); }
+  .pl-tags-line > * { flex: none; }
+  .pl-card-src { display: flex; min-width: 0; }
+  .pl-card-src .pl-src { min-width: 0; max-width: 100%; }
   .pl-foot a { color: var(--accent); }
   .pl-harness { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; border: 1px dashed var(--border-2); border-radius: 10px; padding: 6px 10px; }
   .pl-cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--hover); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
