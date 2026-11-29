@@ -1,6 +1,6 @@
 [package]
 name = "vicuna"
-version = "0.1.2"
+version = "0.1.3"
 description = "Vicuna — minimal desktop chat client for Ollama"
 authors = ["you"]
 license = "Apache-2.0"
