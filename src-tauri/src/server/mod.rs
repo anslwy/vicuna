@@ -776,7 +776,13 @@ async fn dispatch(
         }
         "chats_get" => {
             let db = st.db.as_ref().ok_or("This bridge stores no chats (run `vicuna serve`).")?;
-            let mut chat = crate::server_store::load_chat(db, &s("id")?).await?.unwrap_or(serde_json::Value::Null);
+            let id = s("id")?;
+            let tail = args.get("tail").and_then(|v| v.as_i64()).filter(|n| *n > 0);
+            let chat = match tail {
+                Some(n) => crate::server_store::load_chat_tail(db, &id, n).await?,
+                None => crate::server_store::load_chat(db, &id).await?,
+            };
+            let mut chat = chat.unwrap_or(serde_json::Value::Null);
             st.redo_history.decorate(&mut chat);
             Ok(chat)
         }
