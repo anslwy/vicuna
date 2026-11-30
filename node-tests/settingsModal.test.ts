@@ -62,7 +62,7 @@ test("Settings General tab has a desktop-only Show system tray icon toggle", () 
   const generalBlock = chatApp.slice(generalStart, workStart);
   const desktopIdx = generalBlock.indexOf("{#if isTauriRuntime()}");
   const toggleIdx = generalBlock.indexOf('data-testid="tray-icon-toggle"');
-  assert.ok(desktopIdx >= 0, "Desktop & CLI section is gated by isTauriRuntime()");
+  assert.ok(desktopIdx >= 0, "Desktop section is gated by isTauriRuntime()");
   assert.ok(toggleIdx > desktopIdx, "tray toggle lives inside the desktop-only block in General");
   const tag = generalBlock.slice(generalBlock.lastIndexOf("<input", toggleIdx), generalBlock.indexOf("/>", toggleIdx));
   assert.ok(tag.includes("checked={trayEnabled}"), "bound to trayEnabled");

@@ -160,10 +160,6 @@ export const DESKTOP_CMDS = new Set([
   "capture_scheme_url",
   // this machine's files in the OS (open with the default app)
   "work_open_path",
-  // the `vicuna` launcher on this machine
-  "cli_status",
-  "cli_install",
-  "cli_uninstall",
   // the saved-server list (this device's credentials)
   "server_list",
   "server_connect",

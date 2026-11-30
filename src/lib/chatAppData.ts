@@ -58,7 +58,6 @@ export const scheduleTz = (() => {
 
 export const USAGE_CACHE_KEY = "vicuna-usage-cache";
 
-export const CLI_INSTALL_CMD = "curl -fsSL https://github.com/anslwy/vicuna/releases/latest/download/install-cli.sh | sh";
 
 export async function resolveAppUpdateReleaseNotes(update: {
   body?: string | null;

@@ -17,7 +17,6 @@
   import type { ActivePluginTheme } from "$lib/pluginTheme";
   import { updateReleasesUrl, type AppUpdateStatus, type UpdateChannel } from "$lib/appUpdate";
   import { CONTINUE_MODES, type ContinueMode } from "$lib/continue";
-  import type { CliStatus } from "$lib/cli";
   import type { BrowserStatus } from "$lib/browser";
   import {
     OPENROUTER_FILTERS,
@@ -75,12 +74,8 @@
     notifyTurns = $bindable(true),
     notifySound = $bindable(true),
     notifySoundChoice = $bindable(""),
-    // Desktop & CLI
-    cliInstallCmd,
-    cliCopied,
-    cliState,
+    // Desktop
     trayEnabled,
-    onCopyCliInstall,
     onToggleTray,
     onQuitVicuna,
     // Work
@@ -199,11 +194,7 @@
     notifyTurns: boolean;
     notifySound: boolean;
     notifySoundChoice: string;
-    cliInstallCmd: string;
-    cliCopied: boolean;
-    cliState: CliStatus | null;
     trayEnabled: boolean;
-    onCopyCliInstall: () => Promise<void>;
     onToggleTray: (enabled: boolean) => Promise<void>;
     onQuitVicuna: (force?: boolean) => Promise<void>;
     workEngineInfo: WorkEngineInfo | null;
@@ -539,22 +530,7 @@
 
           {#if isTauriRuntime()}
             <section class="settings-group">
-              <span class="settings-group-kicker">Desktop &amp; CLI</span>
-              <div class="setting-stacked">
-                <span class="setting-label">Vicuna CLI</span>
-                <!-- the `vicuna` binary (bridge/ crate) replaced the old launcher script:
-                     one command for `vicuna open [path]` and `vicuna serve` (server) -->
-                <div class="browse-actions">
-                  <code class="cli-oneliner" data-testid="cli-oneliner">{cliInstallCmd}</code>
-                  <button class="mini-btn" data-testid="cli-copy-btn" onclick={() => void onCopyCliInstall()}>{cliCopied ? "Copied" : "Copy"}</button>
-                </div>
-                {#if cliState?.found}
-                  <span class="setting-note" data-testid="cli-status">
-                    {#if cliState.managed}Found the old launcher at {cliState.found}: the command above replaces it.{:else}Found `{cliState.exe_name}` at {cliState.found}.{/if}
-                  </span>
-                {/if}
-                <span class="setting-note">Run in a terminal (macOS/Linux, no sudo). Then <code>vicuna [path]</code> opens a folder here, and <code>vicuna serve --tailscale</code> exposes this machine as a server.</span>
-              </div>
+              <span class="settings-group-kicker">Desktop</span>
               <div class="setting-stacked" data-testid="tray-icon-section">
                 <span class="setting-label">System tray</span>
                 <label class="setting-note approval-row" data-testid="tray-icon-setting">
@@ -968,7 +944,6 @@
   .err-x { border: none; background: transparent; color: inherit; cursor: pointer; font: inherit; padding: 0 4px; opacity: 0.7; }
   .err-x:hover { opacity: 1; }
   .no-match { padding: 12px 18px; font-size: 14px; color: var(--muted); }
-  .cli-oneliner { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; padding: 6px 8px; border: 1px solid var(--border-2); border-radius: 8px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .work-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .settings-card { width: 80vw; max-width: 900px; height: 80vh; max-height: 820px; top: 50%; display: flex; flex-direction: column; overflow-y: auto; }
   .settings-card.settings-split { padding: 0; overflow: hidden; }

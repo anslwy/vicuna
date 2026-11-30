@@ -542,7 +542,7 @@ jobs:
           shopt -s nullglob
           gh release upload latest --clobber src-tauri/target/release/bundle/appimage/*.AppImage src-tauri/target/release/bundle/appimage/*.AppImage.sig src-tauri/target/release/bundle/deb/*.deb
 
-  # The `vicuna` CLI (`vicuna serve`, `vicuna open`): headless build of the
+  # The `vicuna` CLI (`vicuna serve`): headless build of the
   # bridge crate — no `desktop` feature and no `tauri`, so Linux binaries build
   # statically against musl (zero glibc version dependency, no WebKit/GTK or
   # OpenSSL) for both x86_64 and aarch64.
@@ -961,7 +961,7 @@ jobs:
             vicuna install-service --tailscale      # keep it running (systemd user unit / launchd)
             ```
 
-            The same `vicuna` command opens folders in the desktop app: `vicuna open [path]`.
+            The `vicuna` command is the optional headless server only; the desktop app needs no CLI.
         run: |
           release_args=()
           if [[ "$TAG" == *-* ]]; then

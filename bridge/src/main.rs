@@ -96,8 +96,6 @@ usage:
         --dev installs the rolling dev build from main (the `latest` prerelease)
         instead of the newest stable release; `vicuna upgrade` goes back to stable
         at the next stable release.
-  vicuna open [path]                       open a folder in the Vicuna desktop app
-  vicuna [path]                            same as `vicuna open [path]`
   vicuna bridge [port]                     dev bridge for browser testing (127.0.0.1, no auth, 1421)
   vicuna --version
 
@@ -214,13 +212,8 @@ fn main() {
         Some("mcp") => client::run_async(client::mcp_main(&rest)),
         Some("server") | Some("servers") => client::run_async(client::server_main(&rest)),
         Some("api") => client::run_async(client::api_main(&rest)),
-        Some("open") => match cli::open_in_app(rest.first().map(String::as_str)) {
-            Ok(p) => println!("Opened {p} in Vicuna."),
-            Err(e) => {
-                eprintln!("vicuna open: {e}");
-                std::process::exit(1)
-            }
-        },
+        // The desktop app has no terminal launcher: `vicuna` is the server CLI.
+        Some("open") => die("`vicuna open` was removed: this CLI runs the optional headless server (`vicuna serve`, or `vicuna web` for the web UI). Open folders from the desktop app."),
         Some("bridge") => {
             let port = rest.first().map(|p| p.parse().unwrap_or_else(|_| die("bad port"))).unwrap_or(1421);
             run_bridge(port);
@@ -231,14 +224,8 @@ fn main() {
         Some(p) if p.parse::<u16>().is_ok() => {
             run_bridge(p.parse().unwrap())
         }
-        // `vicuna [path]` — the old desktop launcher's behavior
-        Some(p) if !p.starts_with('-') => match cli::open_in_app(Some(p)) {
-            Ok(p) => println!("Opened {p} in Vicuna."),
-            Err(e) => {
-                eprintln!("vicuna: {e}");
-                std::process::exit(1)
-            }
-        },
+        // a bare path (`vicuna .`, `vicuna ~/proj`) used to open the desktop app: refuse, never guess
+        Some(p) if !p.starts_with('-') => die(&format!("unknown command `{p}`. `vicuna [path]` no longer opens the desktop app: this CLI runs the optional headless server (`vicuna serve`).")),
         Some(other) => die(&format!("unknown option {other}")),
         // no args: the dev bridge, as before (docs/scripts run `cargo run` here)
         None => run_bridge(1421),
