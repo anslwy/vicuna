@@ -333,7 +333,8 @@ export class BridgeChannel {
   private failures = 0;
   private inFlight = false;
   private abortCtrl: AbortController | null = null;
-  private lastFailTransport = false;
+  /** consecutive transport failures (no answer); any answer resets it */
+  private transportStreak = 0;
   private readonly marksStale: boolean;
 
   /** `id` reattaches to an existing server-side channel (a Work turn that
@@ -375,6 +376,7 @@ export class BridgeChannel {
       const j = await pollOnce(this.id, ctrl.signal);
       if (this.stopped) return true;
       this.failures = 0;
+      this.transportStreak = 0;
       reportTransportOk(startedAt);
       for (const ev of j?.events ?? []) {
         try {
@@ -389,20 +391,25 @@ export class BridgeChannel {
       // our own stop() aborts cleanly (handled above); the rest is either
       // no answer (transport) or an answered HTTP/auth/JSON error
       const transport = isTransportError(e);
-      this.lastFailTransport = transport;
-      if (!transport) reportTransportOk(startedAt);
-      // repeated poll failures mean the bridge/server went away mid-turn —
-      // surface it as an error event instead of hanging. A remote server
-      // gets more slack (network blips), ~15s instead of ~2s.
+      if (transport) this.transportStreak += 1;
+      else {
+        this.transportStreak = 0;
+        reportTransportOk(startedAt);
+      }
+      // a transport streak marks the connection lost; any repeated failure
+      // ends the stream with an error event instead of hanging. A remote
+      // server gets more slack (network blips), ~15s instead of ~2s.
       this.failures += 1;
-      if (transport && this.failures >= POLL_FAILS_FOR_LOST) reportTransportFailure();
+      if (this.transportStreak >= POLL_FAILS_FOR_LOST) reportTransportFailure();
       if (this.failures >= (isServerBacked() ? 40 : 10)) {
         this.stop();
-        if (this.marksStale) reportStreamGaveUp(this.lastFailTransport);
-        else if (this.lastFailTransport) reportTransportFailure();
+        if (this.marksStale) reportStreamGaveUp(transport);
+        else if (transport) reportTransportFailure();
         this.onmessage?.({
           type: "error",
-          message: isRemoteServer()
+          message: !transport
+            ? `Live updates stopped: the server answered with an error (${String((e as any)?.message ?? e)}). Reload to catch up.`
+            : isRemoteServer()
             ? "Lost the connection to the server mid-turn."
             : isServerBacked()
             ? "Lost the connection to Vicuna's local backend mid-turn."

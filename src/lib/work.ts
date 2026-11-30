@@ -8,7 +8,6 @@ import type { McpEnabledMap, McpSelection } from "./mcp";
 import type { ChatMsg } from "./ollama";
 import { isTauriRuntime } from "./ollama";
 import { invokeOrBridge, BridgeChannel, bridgeInvoke, bridgeAvailable, isRemoteServer, isServerBacked, useLocalIpc } from "./bridge";
-import { isTransportError } from "./connection";
 import type { Chat } from "./store";
 import type { OpencodeModels, WorkEngineInfo } from "./workGate";
 // pure formatters live in toolFormat.ts (node-testable; the server ports them)
@@ -707,17 +706,18 @@ export function attachWorkAgentTurn(channel: string, onEvent: (ev: WorkAgentEven
 
 /** Interrupt a running turn (double-Esc, Stop, chat deleted). */
 export async function stopWorkAgentTurn(turnId: string): Promise<void> {
-  if (useLocalIpc()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("work_agent_stop", { turnId });
-    return;
-  }
   try {
-    await bridgeInvoke("work_agent_stop", { turnId });
+    if (useLocalIpc()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("work_agent_stop", { turnId });
+    } else {
+      await bridgeInvoke("work_agent_stop", { turnId });
+    }
   } catch (e) {
-    // an answered error means the turn is already gone; no answer means the
-    // Stop never reached the server, which the caller must surface
-    if (isTransportError(e)) throw e;
+    // server/mod.rs answers exactly "unknown turn" when the turn already
+    // settled — that Stop has nothing left to do. Anything else (no answer,
+    // a rejected token, an HTTP error) goes to the caller to surface.
+    if (((e as any)?.message ?? e) !== "unknown turn") throw e;
   }
 }
 
