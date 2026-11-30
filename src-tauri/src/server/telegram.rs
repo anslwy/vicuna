@@ -1516,9 +1516,9 @@ mod tests {
 
     #[test]
     fn token_shape_and_pairing() {
-        assert!(valid_token_shape("123456789:AAHxhuW3JCGIl5uO99DJS5S1e8zcTWkJkdo"));
+        assert!(valid_token_shape("123456789:VICUNA_TEST_TOKEN_NOT_REAL_000000"));
         assert!(!valid_token_shape("nope"));
-        assert!(!valid_token_shape("12a:AAHxhuW3JCGIl5uO99DJS5S1e8zcTWkJkdo"));
+        assert!(!valid_token_shape("12a:VICUNA_TEST_TOKEN_NOT_REAL_000000"));
         assert!(is_pair_attempt("/start 123456", "123456"));
         assert!(is_pair_attempt(" 123456 ", "123456"));
         assert!(!is_pair_attempt("/start 12345", "123456"));

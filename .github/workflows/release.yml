@@ -985,6 +985,9 @@ jobs:
     # (Vicuna.Vicuna). Needs secret WINGET_TOKEN: a classic PAT with public_repo
     # for the anslwy account (fork anslwy/winget-pkgs). Skips pre-releases and
     # rolling dev builds; a missing token skips instead of failing the release.
+    # The update action only works once the package exists in microsoft/winget-pkgs
+    # (the initial submission PR #488844 must merge first), so the manifest path
+    # is checked up front and a definitive 404 skips with a notice.
     needs: publish
     if: ${{ inputs.version && !contains(inputs.version, '-') }}
     runs-on: ubuntu-22.04
@@ -997,7 +1000,39 @@ jobs:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
           if [ -n "$WINGET_TOKEN" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::WINGET_TOKEN is not set; skipping winget submission"; fi
-      - if: steps.tok.outputs.ok == 'true'
+      - name: Check winget package manifest
+        id: pkg
+        if: steps.tok.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_PATH: manifests/v/Vicuna/Vicuna
+        run: |
+          set -euo pipefail
+          url="https://api.github.com/repos/microsoft/winget-pkgs/contents/${MANIFEST_PATH}"
+          body="$RUNNER_TEMP/winget-manifest.json"
+          if ! status=$(curl -sS --max-time 30 -o "$body" -w '%{http_code}' \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "User-Agent: vicuna-release-workflow" \
+              "$url"); then
+            echo "::error::Could not reach the GitHub API while checking ${MANIFEST_PATH} in microsoft/winget-pkgs."
+            exit 1
+          fi
+          case "$status" in
+            200)
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "Vicuna.Vicuna is listed in microsoft/winget-pkgs (${MANIFEST_PATH})."
+              ;;
+            404)
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Vicuna.Vicuna is not yet in microsoft/winget-pkgs (${MANIFEST_PATH} missing); waiting for the initial submission PR #488844 to merge. Skipping the winget update for this release."
+              ;;
+            *)
+              echo "::error::Unexpected GitHub API status ${status} while checking ${url}"
+              exit 1
+              ;;
+          esac
+      - if: steps.tok.outputs.ok == 'true' && steps.pkg.outputs.exists == 'true'
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: Vicuna.Vicuna
