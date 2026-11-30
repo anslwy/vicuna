@@ -20,6 +20,7 @@
 // When none is present the call fails with the usual desktop error.
 
 import { searchLoadedChats, type LoadedChat } from "./serverSearch";
+import { POLL_FAILS_FOR_LOST, reportStreamLost, reportTransportFailure, reportTransportOk, setConnectionProbe } from "./connection";
 import { parseHashToken, stripHashToken } from "./webToken";
 
 export function isTauriRuntime(): boolean {
@@ -188,7 +189,15 @@ async function serverInvoke(cmd: string, args: Record<string, any>): Promise<any
   const { invoke } = await import("@tauri-apps/api/core");
   // Sign-in holds the request until the user finishes the OAuth flow.
   const timeoutMs = cmd === "mcp_signin" ? 6 * 60_000 : undefined;
-  const r = await invoke<any>("server_call", { id: TRANSPORT, path: "/invoke", body: { cmd, args }, timeoutMs });
+  let r: any;
+  try {
+    r = await invoke<any>("server_call", { id: TRANSPORT, path: "/invoke", body: { cmd, args }, timeoutMs });
+  } catch (e) {
+    // no answer at all (network down, timeout); an app error still answers
+    if (isTransportError(e)) reportTransportFailure();
+    throw e;
+  }
+  reportTransportOk();
   if (!r?.ok) throw new Error(r?.error ?? `${cmd} failed on the server`);
   return r.data ?? null;
 }
@@ -248,6 +257,32 @@ export async function bridgeAvailable(): Promise<boolean> {
     return false;
   }
 }
+
+/** Transport-level failure from `server_call` (the server never answered),
+ *  as opposed to an HTTP/app error that proves it is reachable. */
+function isTransportError(e: unknown): boolean {
+  const m = String((e as any)?.message ?? e).toLowerCase();
+  // shapes of servers.rs `transport_error`, plus a proxy (tailscale serve)
+  // answering 502-504 because the server behind it is gone
+  return /did not answer in time|cannot reach|^https?:\/\/\S+: |http 50[234]|timed out/.test(m);
+}
+
+// Ping used while the connection is marked lost (short timeout).
+setConnectionProbe(async () => {
+  if (viaServerCall()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke<any>("server_call", { id: TRANSPORT, path: "/invoke", body: { cmd: "server_info", args: {} }, timeoutMs: 5000 });
+    return;
+  }
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`${bridgeBase()}/health`, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`health ${res.status}`);
+  } finally {
+    clearTimeout(t);
+  }
+});
 
 /** Long-poll timeout: the server holds the request until events arrive
  *  (or POLL_WAIT_MS passes), so output shows up at once instead of on the
@@ -310,6 +345,7 @@ export class BridgeChannel {
       const j = await pollOnce(this.id, ctrl.signal);
       if (this.stopped) return true;
       this.failures = 0;
+      reportTransportOk();
       for (const ev of j?.events ?? []) {
         try {
           this.onmessage?.(ev);
@@ -324,8 +360,10 @@ export class BridgeChannel {
       // surface it as an error event instead of hanging. A remote server
       // gets more slack (network blips), ~15s instead of ~2s.
       this.failures += 1;
+      if (this.failures >= POLL_FAILS_FOR_LOST) reportTransportFailure();
       if (this.failures >= (isServerBacked() ? 40 : 10)) {
         this.stop();
+        reportStreamLost();
         this.onmessage?.({
           type: "error",
           message: isRemoteServer()
@@ -347,11 +385,18 @@ export class BridgeChannel {
  *  backend's error string. */
 export async function bridgeInvoke(cmd: string, args: Record<string, any>): Promise<any> {
   if (viaServerCall()) return await serverInvoke(cmd, args);
-  const res = await fetch(`${bridgeBase()}/invoke`, {
-    method: "POST",
-    headers: bridgeHeaders(true),
-    body: JSON.stringify({ cmd, args })
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${bridgeBase()}/invoke`, {
+      method: "POST",
+      headers: bridgeHeaders(true),
+      body: JSON.stringify({ cmd, args })
+    });
+  } catch (e) {
+    reportTransportFailure();
+    throw e;
+  }
+  reportTransportOk();
   if (res.status === 401)
     throw new Error("The Vicuna server refused the token. Open the URL `vicuna web` printed, or add #token=<output of `vicuna token`> to this address.");
   if (!res.ok) throw new Error(`bridge ${cmd} failed: HTTP ${res.status}`);
