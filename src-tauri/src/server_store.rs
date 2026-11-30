@@ -371,6 +371,41 @@ pub async fn load_chat(pool: &SqlitePool, id: &str) -> Result<Option<Value>, Str
     Ok(Some(chat_json(&r, msgs.iter().map(message_json).collect())))
 }
 
+/// One chat with only its last `tail` messages, plus `messageOffset` (how
+/// many earlier messages were left out) and `messageCount`. A long session
+/// opens on its tail at once; the full copy follows in the background.
+pub async fn load_chat_tail(pool: &SqlitePool, id: &str, tail: i64) -> Result<Option<Value>, String> {
+    let err = |e: sqlx::Error| format!("load chat: {e}");
+    let mut tx = pool.begin().await.map_err(err)?;
+    let Some(r) = sqlx::query(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err)?
+    else {
+        return Ok(None);
+    };
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE chat_id = $1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(err)?;
+    let mut msgs = sqlx::query(
+        "SELECT role, content, thinking, model, images, gen_ms, gen_tps, summary, gen_cost, workspace, context_cleared FROM messages WHERE chat_id = $1 ORDER BY idx DESC LIMIT $2",
+    )
+    .bind(id)
+    .bind(tail.max(1))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(err)?;
+    tx.commit().await.map_err(err)?;
+    msgs.reverse();
+    let mut chat = chat_json(&r, msgs.iter().map(message_json).collect());
+    chat["messageOffset"] = Value::from(total - msgs.len() as i64);
+    chat["messageCount"] = Value::from(total);
+    Ok(Some(chat))
+}
+
 /// The server's own writer (Work turns recorded while no window may be
 /// open): replace one chat's messages, bump its revision and optionally its
 /// activity time. Returns the new revision; errors when the chat is gone
@@ -858,6 +893,13 @@ mod tests {
         assert!(full.get("partial").is_none());
         assert_eq!(full["messages"][1]["content"].as_str().unwrap(), long);
         assert!(full["messages"][0]["images"].is_array());
+        let tail = load_chat_tail(&db, "a", 1).await.unwrap().unwrap();
+        assert_eq!((tail["messageOffset"].as_i64(), tail["messageCount"].as_i64()), (Some(1), Some(2)));
+        assert_eq!(tail["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(tail["messages"][0]["content"].as_str().unwrap(), long);
+        let all = load_chat_tail(&db, "a", 50).await.unwrap().unwrap();
+        assert_eq!(all["messageOffset"], 0);
+        assert_eq!(all["messages"][0]["content"], "hi");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

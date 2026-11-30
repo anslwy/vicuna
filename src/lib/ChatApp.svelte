@@ -160,6 +160,7 @@
   import { createGotoPaletteState } from "$lib/gotoPaletteState.svelte";
   import { createMessagingBridgesState } from "$lib/messagingBridgesState.svelte";
   import { createTerminalsState } from "$lib/terminalsState.svelte";
+  import { MESSAGE_PAGE, TAIL_FETCH, LOAD_EARLIER_PX, renderStart, earlierStart, windowRows, type TailPreview } from "$lib/messageWindow";
 
   let { sessionId = null }: { sessionId: string | null } = $props();
 
@@ -647,7 +648,30 @@
     // the reader scrolled up. Only the input handlers above may unpin.
     isPinned = followAfterScroll(isPinned, messagesEl, draggingScrollbar);
     if (isPinned) scrollBottom();
+    maybeLoadEarlier();
   }
+
+  /** add a page of earlier messages when the reader nears the top (or the
+   *  thread doesn't fill the view), keeping what's on screen in place */
+  let loadingEarlier = false;
+  async function maybeLoadEarlier() {
+    const el = messagesEl;
+    if (!el || loadingEarlier || msgStart == null || msgStart <= msgFloor || activeId == null) return;
+    if (el.scrollTop > LOAD_EARLIER_PX && el.scrollHeight > el.clientHeight) return;
+    loadingEarlier = true;
+    const id = activeId;
+    const fromBottom = el.scrollHeight - el.scrollTop;
+    windowStartFor = { id, start: earlierStart(msgStart, msgFloor) };
+    await tick();
+    if (messagesEl === el && activeId === id && !isPinned) el.scrollTop = el.scrollHeight - fromBottom;
+    loadingEarlier = false;
+    if (el.scrollHeight <= el.clientHeight) void maybeLoadEarlier();
+  }
+  $effect(() => {
+    msgRows.length;
+    if (!activeLoading || activePreview) void tick().then(() => { if (messagesEl && messagesEl.scrollHeight <= messagesEl.clientHeight) void maybeLoadEarlier(); });
+  });
+
 
   function jumpToBottom() {
     cancelScrollRestore();
@@ -816,6 +840,20 @@
   let liveHintIds = $state<string[]>([]);
   /** the open session is a list copy still being swapped for its full copy */
   const activeLoading = $derived(!!activeChat?.partial);
+  /** long threads render only their tail; scrolling up lowers the start */
+  let windowStartFor = $state<{ id: string; start: number } | null>(null);
+  /** last messages of sessions still loading their full copy */
+  let tailPreviews = $state<Record<string, TailPreview<ChatMsg>>>({});
+  const activePreview = $derived(activeId != null ? (tailPreviews[activeId] ?? null) : null);
+  const msgStart = $derived(
+    activeChat
+      ? renderStart(activeChat.messages.length, windowStartFor?.id === activeId ? windowStartFor.start : null, !!activeChat.partial, activePreview?.offset ?? null)
+      : null,
+  );
+  /** skeleton only until something can be drawn */
+  const showSkeleton = $derived(activeLoading && msgStart == null);
+  const msgRows = $derived(activeChat && msgStart != null ? windowRows(activeChat.messages, msgStart, activeChat.partial ? activePreview : null) : []);
+  const msgFloor = $derived(activeChat?.partial ? (activePreview?.offset ?? 0) : 0);
   const busy = $derived(isSessionBusy(activeId) || activeLoading || (activeId != null && liveHintIds.includes(activeId)));
   const activeStreaming = $derived(activeId != null && streamingIds.includes(activeId));
   const activeWorkRunning = $derived(activeId != null && workRunningIds.includes(activeId));
@@ -6178,15 +6216,44 @@
           if (!opts.silent) error = "Couldn't load this session from the server.";
           return;
         }
-        const fresh = adoptServerChat(raw);
-        const messages = [...fresh.messages, ...local.messages.slice(fresh.messages.length)];
-        Object.assign(local, fresh, { messages });
-        delete local.partial;
-        chats = [...chats];
+        applyFullChat(local, raw);
       })().finally(() => fullLoads.delete(id));
       fullLoads.set(id, p);
     }
     return p;
+  }
+
+  function applyFullChat(local: Chat, raw: any) {
+    const fresh = adoptServerChat(raw);
+    const messages = [...fresh.messages, ...local.messages.slice(fresh.messages.length)];
+    Object.assign(local, fresh, { messages });
+    delete local.partial;
+    if (tailPreviews[local.id]) {
+      const { [local.id]: _drop, ...rest } = tailPreviews;
+      tailPreviews = rest;
+    }
+    chats = [...chats];
+  }
+
+  /** an opened long session draws its last messages at once from a small
+   *  `chats_get {tail}`, while the full copy keeps loading */
+  const tailLoads = new Set<string>();
+  async function ensureTailPreview(chat: Chat) {
+    const id = chat.id;
+    if (!chat.partial || chat.messages.length <= MESSAGE_PAGE || tailPreviews[id] || tailLoads.has(id)) return;
+    tailLoads.add(id);
+    try {
+      const raw = await invokeOrBridge<any>("chats_get", { id, tail: TAIL_FETCH }).catch(() => null);
+      const local = chats.find((x) => x.id === id);
+      if (!local?.partial || !raw || typeof raw.id !== "string") return;
+      // an older server ignores `tail` and sends everything: that's the full copy
+      if (typeof raw.messageOffset !== "number") return applyFullChat(local, raw);
+      // display only: never the save baseline (it lacks the earlier messages)
+      const fresh = normalizeServerChat(raw);
+      tailPreviews = { ...tailPreviews, [id]: { offset: raw.messageOffset, messages: fresh.messages } };
+    } finally {
+      tailLoads.delete(id);
+    }
   }
 
   function scheduleHoverPrefetch(chat: Chat) {
@@ -6231,7 +6298,10 @@
   }
 
   $effect(() => {
-    if (ready && activeChat?.partial) void ensureChatFull(activeChat);
+    if (ready && activeChat?.partial) {
+      void ensureTailPreview(activeChat);
+      void ensureChatFull(activeChat);
+    }
   });
   $effect(() => {
     if (ready && isServerBacked() && !warmStarted) void warmRecentPartialChats();
@@ -8047,7 +8117,10 @@
         {#if forkInfo && forkNoteIndex == null}
           {@render forkNote(forkInfo.title, forkInfo.id, "Continue from chat")}
         {/if}
-        {#if activeLoading}
+        {#if msgStart != null && msgStart > 0}
+          <div class="earlier-note" data-testid="earlier-messages">{msgStart <= msgFloor && activeLoading ? "Loading earlier messages…" : `${msgStart} earlier message${msgStart === 1 ? "" : "s"} · scroll up to load`}</div>
+        {/if}
+        {#if showSkeleton}
           <div class="skel-thread" data-testid="session-loading" role="status" aria-label="Loading session">
             {#each [{ u: 46 }, { a: [96, 88, 72] }, { u: 34 }, { a: [92, 80, 94, 58] }] as b, k (k)}
               {#if b.u}
@@ -8060,7 +8133,9 @@
             {/each}
           </div>
         {/if}
-        {#each activeLoading ? [] : activeChat.messages as m, i}
+        {#each msgRows as row (row.i)}
+          {@const m = row.m}
+          {@const i = row.i}
           {@const copyKey = `${activeId}:${i}`}
           {@const bgDone = m.role === "user" && editingIndex !== i ? parseBgDoneMessage(m.content) : null}
           {@const mcpWake = !bgDone && m.role === "user" && editingIndex !== i ? parseMcpWakeMessage(m.content) : null}
@@ -9487,6 +9562,7 @@
   .skel-label { width: 34%; height: 8px; margin: 10px 0 8px; opacity: .7; }
   .skel-row { height: 32px; display: flex; align-items: center; padding: 0 4px; }
   .skel-note { margin-top: 8px; font-size: 11px; color: var(--faint); padding: 0 4px; }
+  .earlier-note { text-align: center; font-size: 12px; color: var(--muted, #888); padding: 8px 0 4px; }
   .skel-thread { display: flex; flex-direction: column; gap: 22px; padding: 24px 0; max-width: 760px; width: 100%; margin: 0 auto; }
   .skel-bubble { align-self: flex-end; height: 38px; border-radius: 14px; }
   .skel-answer { display: flex; flex-direction: column; gap: 10px; }
