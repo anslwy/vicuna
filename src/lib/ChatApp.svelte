@@ -57,7 +57,7 @@
   import Tooltip from "$lib/Tooltip.svelte";
   import GitPanel from "$lib/GitPanel.svelte";
   import { baseEngineId, changesCliAccount, type WorkAccountInfo } from "$lib/workGate";
-  import { onConnectionChange, type ConnectionState } from "$lib/connection";
+  import { connectionBannerText, onConnectionChange, stopFailureMessage, type ConnectionState } from "$lib/connection";
   import { BridgeChannel, backendBaseUrl, invokeOrBridge, bridgeAvailable, isRemoteServer, isServerBacked, activeServerId, switchServer, listServers, connectServer, touchServer, removeServer, renameServer, serverLbProxyUrl, searchServerChats, openChatInWindow, type ServerInfo, type ServerChatHit } from "$lib/bridge";
   import { extractSessionId, sessionLinkAction } from "$lib/deepLink";
   import { orderPaletteRows, remoteQueryFor, sessionIdIn, showHostLabels, describeServerSearchError, mergeLocalServerHits } from "$lib/palette";
@@ -1599,11 +1599,7 @@
     const turnId = workTurnIds.get(id);
     if (turnId) {
       workStopIds.add(id);
-      if (conn.lost) flashNotice("Connection to the server is lost — the Stop may not reach it. Reload once reconnected.");
-      void stopWorkAgentTurn(turnId).catch((e) => {
-        // never let a Stop look acknowledged when it didn't reach the server
-        error = `Stop didn't reach the server (${String((e as any)?.message ?? e)}). Reload once reconnected and stop again.`;
-      });
+      void stopWorkAgentTurn(turnId).catch(() => {});
       workTurnIds.delete(id);
     }
     workTurnSeqByChat.delete(id);
@@ -3693,7 +3689,7 @@
       stopped = true;
       if (snapshot) {
         void invokeOrBridge("chat_turn_stop", { id, turnId: snapshot.turnId }).catch((e: Error) => {
-          if (activeId === id) error = e.message;
+          if (activeId === id) error = stopFailureMessage(e);
         });
       }
     };
@@ -5441,11 +5437,6 @@
    *  turn keeps running until its own session stops it. */
   function onEscape() {
     if (!busy) return false;
-    if (conn.lost) {
-      // a Stop can't reach the server now; say so instead of silently arming
-      flashNotice("Connection to the server is lost — Reload to catch up, then stop.");
-      return true;
-    }
     if (!escArmed) {
       escArmed = true;
       if (escTimer) clearTimeout(escTimer);
@@ -5559,6 +5550,7 @@
 
   /** stop one session's live turn (Stop button, or a lead's manage_sessions) */
   function stopSession(id: string) {
+    if (conn.lost) flashNotice("Connection to the server is lost — Vicuna can't confirm this Stop until it reconnects.");
     const chatFeed = serverChatFeeds.get(id);
     if (chatFeed) {
       chatStopIds.add(id);
@@ -5568,7 +5560,10 @@
     if (isWorkRunning(id)) workStopIds.add(id);
     const turnId = workTurnIds.get(id);
     if (turnId) {
-      void stopWorkAgentTurn(turnId).catch(() => {});
+      void stopWorkAgentTurn(turnId).catch((e) => {
+        // never let a user Stop look acknowledged when it wasn't confirmed
+        if (activeId === id) error = stopFailureMessage(e);
+      });
       reconcileStoppedTurn(id, turnId);
     }
     cancelPendingAsk(id, "(the user interrupted before answering)");
@@ -8156,7 +8151,7 @@
     {#if conn.lost || conn.stale}
       <div class="conn-lost" data-testid="connection-banner" role="alert">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg>
-        <span>{conn.lost ? (isRemoteServer() ? "Connection to the server lost. Reconnecting…" : "Connection to Vicuna's backend lost. Reconnecting…") : "Reconnected. Reload to catch up on what was missed."}</span>
+        <span>{connectionBannerText(conn, isRemoteServer())}</span>
         <button type="button" class="conn-reload" data-testid="connection-reload" onclick={reloadWindow}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/></svg>
           Reload

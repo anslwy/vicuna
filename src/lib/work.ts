@@ -214,7 +214,7 @@ export async function spawnTerm(
     else if (ev.type === "exit") onExit(ev.code ?? null);
   };
   if (useBridge) {
-    const ch = new BridgeChannel();
+    const ch = new BridgeChannel(undefined, { marksStale: false });
     let id = "";
     ch.onmessage = (ev) => {
       handle(ev as TermStreamEvent);
@@ -717,7 +717,7 @@ export async function stopWorkAgentTurn(turnId: string): Promise<void> {
   } catch (e) {
     // an answered error means the turn is already gone; no answer means the
     // Stop never reached the server, which the caller must surface
-    if (isTransportError(e) || e instanceof TypeError) throw e;
+    if (isTransportError(e)) throw e;
   }
 }
 
