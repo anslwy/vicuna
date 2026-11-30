@@ -20,6 +20,7 @@
 // When none is present the call fails with the usual desktop error.
 
 import { searchLoadedChats, type LoadedChat } from "./serverSearch";
+import { POLL_FAILS_FOR_LOST, PROBE_TIMEOUT_MS, reportStreamGaveUp, reportTransportFailure, reportTransportOk, setConnectionProbe, isTransportError, isVicunaHealth } from "./connection";
 import { parseHashToken, stripHashToken } from "./webToken";
 
 export function isTauriRuntime(): boolean {
@@ -188,7 +189,17 @@ async function serverInvoke(cmd: string, args: Record<string, any>): Promise<any
   const { invoke } = await import("@tauri-apps/api/core");
   // Sign-in holds the request until the user finishes the OAuth flow.
   const timeoutMs = cmd === "mcp_signin" ? 6 * 60_000 : undefined;
-  const r = await invoke<any>("server_call", { id: TRANSPORT, path: "/invoke", body: { cmd, args }, timeoutMs });
+  let r: any;
+  const startedAt = Date.now();
+  try {
+    r = await invoke<any>("server_call", { id: TRANSPORT, path: "/invoke", body: { cmd, args }, timeoutMs });
+  } catch (e) {
+    // no answer at all (network down, timeout); an app error still answers
+    if (isTransportError(e)) reportTransportFailure();
+    else reportTransportOk(startedAt);
+    throw e;
+  }
+  reportTransportOk(startedAt);
   if (!r?.ok) throw new Error(r?.error ?? `${cmd} failed on the server`);
   return r.data ?? null;
 }
@@ -249,19 +260,67 @@ export async function bridgeAvailable(): Promise<boolean> {
   }
 }
 
+
+// Ping used while the connection is marked lost: the same target this
+// window's requests go to. Resolves when the backend answered (an app or
+// auth error is still an answer — that is not a connection problem), throws
+// when it did not or something other than Vicuna answered.
+setConnectionProbe(async () => {
+  if (viaServerCall()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    try {
+      await invoke<any>("server_call", { id: TRANSPORT, path: "/invoke", body: { cmd: "server_info", args: {} }, timeoutMs: PROBE_TIMEOUT_MS });
+    } catch (e) {
+      if (isTransportError(e)) throw e;
+    }
+    return;
+  }
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${bridgeBase()}/health`, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`health ${res.status}`);
+    if (!isVicunaHealth(await res.json().catch(() => null))) throw new Error("health: not a Vicuna backend");
+  } finally {
+    clearTimeout(t);
+  }
+});
+
 /** Long-poll timeout: the server holds the request until events arrive
  *  (or POLL_WAIT_MS passes), so output shows up at once instead of on the
  *  next tick — terminal echo needs this. */
 const POLL_WAIT_MS = 15000;
 
-async function pollOnce(id: string, signal?: AbortSignal): Promise<any> {
+/** Hard deadline of one long-poll, both transports (Tauri passes it to
+ *  `server_call`; the browser aborts its own fetch), so a blackholed link
+ *  fails within a bounded time instead of hanging forever. */
+const POLL_DEADLINE_MS = POLL_WAIT_MS + 10000;
+
+async function pollOnce(id: string, signal: AbortSignal): Promise<any> {
   if (viaServerCall()) {
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<any>("server_call", { id: TRANSPORT, path: `/poll/${id}?wait=${POLL_WAIT_MS}`, body: null, timeoutMs: POLL_WAIT_MS + 10000 });
+    return await invoke<any>("server_call", { id: TRANSPORT, path: `/poll/${id}?wait=${POLL_WAIT_MS}`, body: null, timeoutMs: POLL_DEADLINE_MS });
   }
-  const res = await fetch(`${bridgeBase()}/poll/${id}?wait=${POLL_WAIT_MS}`, { headers: bridgeHeaders(false), signal });
-  if (!res.ok) throw new Error(`poll ${res.status}`);
-  return await res.json();
+  // own deadline, separate from the caller's clean cancellation (`signal`)
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, POLL_DEADLINE_MS);
+  const onCancel = () => ctrl.abort();
+  signal.addEventListener("abort", onCancel);
+  try {
+    const res = await fetch(`${bridgeBase()}/poll/${id}?wait=${POLL_WAIT_MS}`, { headers: bridgeHeaders(false), signal: ctrl.signal });
+    if (!res.ok) throw new Error(res.status >= 502 && res.status <= 504 ? `HTTP ${res.status}` : `poll ${res.status}`);
+    return await res.json();
+  } catch (e) {
+    if (timedOut) throw new Error("poll did not answer in time");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onCancel);
+  }
 }
 
 /** Poll-based stand-in for a Tauri Channel. The bridge queues events per
@@ -274,11 +333,17 @@ export class BridgeChannel {
   private failures = 0;
   private inFlight = false;
   private abortCtrl: AbortController | null = null;
+  /** consecutive transport failures (no answer); any answer resets it */
+  private transportStreak = 0;
+  private readonly marksStale: boolean;
 
   /** `id` reattaches to an existing server-side channel (a Work turn that
-   *  kept running while this window was closed); omitted = a new channel. */
-  constructor(id?: string) {
+   *  kept running while this window was closed); omitted = a new channel.
+   *  `marksStale: false` (terminals) keeps a channel that gives up from
+   *  asking the whole window to reload. */
+  constructor(id?: string, opts: { marksStale?: boolean } = {}) {
     this.id = id ?? crypto.randomUUID();
+    this.marksStale = opts.marksStale ?? true;
     void this.longPollLoop();
   }
 
@@ -306,10 +371,13 @@ export class BridgeChannel {
     this.inFlight = true;
     const ctrl = new AbortController();
     this.abortCtrl = ctrl;
+    const startedAt = Date.now();
     try {
       const j = await pollOnce(this.id, ctrl.signal);
       if (this.stopped) return true;
       this.failures = 0;
+      this.transportStreak = 0;
+      reportTransportOk(startedAt);
       for (const ev of j?.events ?? []) {
         try {
           this.onmessage?.(ev);
@@ -318,17 +386,30 @@ export class BridgeChannel {
         }
       }
       return true;
-    } catch {
+    } catch (e) {
       if (this.stopped) return true;
-      // repeated poll failures mean the bridge/server went away mid-turn —
-      // surface it as an error event instead of hanging. A remote server
-      // gets more slack (network blips), ~15s instead of ~2s.
+      // our own stop() aborts cleanly (handled above); the rest is either
+      // no answer (transport) or an answered HTTP/auth/JSON error
+      const transport = isTransportError(e);
+      if (transport) this.transportStreak += 1;
+      else {
+        this.transportStreak = 0;
+        reportTransportOk(startedAt);
+      }
+      // a transport streak marks the connection lost; any repeated failure
+      // ends the stream with an error event instead of hanging. A remote
+      // server gets more slack (network blips), ~15s instead of ~2s.
       this.failures += 1;
+      if (this.transportStreak >= POLL_FAILS_FOR_LOST) reportTransportFailure();
       if (this.failures >= (isServerBacked() ? 40 : 10)) {
         this.stop();
+        if (this.marksStale) reportStreamGaveUp(transport);
+        else if (transport) reportTransportFailure();
         this.onmessage?.({
           type: "error",
-          message: isRemoteServer()
+          message: !transport
+            ? `Live updates stopped: the server answered with an error (${String((e as any)?.message ?? e)}). Reload to catch up.`
+            : isRemoteServer()
             ? "Lost the connection to the server mid-turn."
             : isServerBacked()
             ? "Lost the connection to Vicuna's local backend mid-turn."
@@ -347,11 +428,23 @@ export class BridgeChannel {
  *  backend's error string. */
 export async function bridgeInvoke(cmd: string, args: Record<string, any>): Promise<any> {
   if (viaServerCall()) return await serverInvoke(cmd, args);
-  const res = await fetch(`${bridgeBase()}/invoke`, {
-    method: "POST",
-    headers: bridgeHeaders(true),
-    body: JSON.stringify({ cmd, args })
-  });
+  let res: Response;
+  const startedAt = Date.now();
+  try {
+    res = await fetch(`${bridgeBase()}/invoke`, {
+      method: "POST",
+      headers: bridgeHeaders(true),
+      body: JSON.stringify({ cmd, args })
+    });
+  } catch (e) {
+    reportTransportFailure();
+    throw e;
+  }
+  if (res.status >= 502 && res.status <= 504) {
+    reportTransportFailure();
+    throw new Error(`bridge ${cmd} failed: HTTP ${res.status}`);
+  }
+  reportTransportOk(startedAt);
   if (res.status === 401)
     throw new Error("The Vicuna server refused the token. Open the URL `vicuna web` printed, or add #token=<output of `vicuna token`> to this address.");
   if (!res.ok) throw new Error(`bridge ${cmd} failed: HTTP ${res.status}`);

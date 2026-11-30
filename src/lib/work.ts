@@ -213,7 +213,7 @@ export async function spawnTerm(
     else if (ev.type === "exit") onExit(ev.code ?? null);
   };
   if (useBridge) {
-    const ch = new BridgeChannel();
+    const ch = new BridgeChannel(undefined, { marksStale: false });
     let id = "";
     ch.onmessage = (ev) => {
       handle(ev as TermStreamEvent);
@@ -706,15 +706,18 @@ export function attachWorkAgentTurn(channel: string, onEvent: (ev: WorkAgentEven
 
 /** Interrupt a running turn (double-Esc, Stop, chat deleted). */
 export async function stopWorkAgentTurn(turnId: string): Promise<void> {
-  if (useLocalIpc()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("work_agent_stop", { turnId });
-    return;
-  }
   try {
-    await bridgeInvoke("work_agent_stop", { turnId });
-  } catch {
-    /* turn already gone (bridge down or settled) */
+    if (useLocalIpc()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("work_agent_stop", { turnId });
+    } else {
+      await bridgeInvoke("work_agent_stop", { turnId });
+    }
+  } catch (e) {
+    // server/mod.rs answers exactly "unknown turn" when the turn already
+    // settled — that Stop has nothing left to do. Anything else (no answer,
+    // a rejected token, an HTTP error) goes to the caller to surface.
+    if (((e as any)?.message ?? e) !== "unknown turn") throw e;
   }
 }
 
