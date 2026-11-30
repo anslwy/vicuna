@@ -541,12 +541,61 @@ pub fn parse_extra(chat: &Value) -> Extra {
     }
 }
 
+/// Queue a message into a live turn and tell every window following it
+/// (`queued` event on the turn's channel + the recorder's `pendingQueue`),
+/// so it shows as queued right away instead of only once the engine takes
+/// it. `from` = `{id, title}` of the session that sent it (None: the user).
+pub fn queue_into(st: &BridgeState, turn_id: &str, turn: &Arc<TurnState>, id: String, message: ChatMessage, from: Option<Value>) -> Result<(), String> {
+    // announced before it enters the queue: the engine may drain it at once,
+    // and its `queuedrained` must come after this `queued`, never before
+    let mut ev = json!({ "type": "queued", "id": id, "message": serde_json::to_value(&message).unwrap_or(Value::Null) });
+    if let Some(f) = from {
+        ev["from"] = f;
+    }
+    broadcast_rec_event(st, turn_id, &ev);
+    agent_queue_msg(turn, id.clone(), message).inspect_err(|_| notify_unqueued(st, turn_id, vec![id]))
+}
+
+/// A queued message left the turn's queue without being taken (chip removed,
+/// send-now fallback): drop it from every following window.
+pub fn notify_unqueued(st: &BridgeState, turn_id: &str, ids: Vec<String>) {
+    if !ids.is_empty() {
+        broadcast_rec_event(st, turn_id, &json!({ "type": "queueremoved", "ids": ids }));
+    }
+}
+
+/// Apply a synthetic event to the turn's recorder and push it on its channel
+/// (under the recorder lock, like the event sink, so a reattach snapshot
+/// never sees it twice or misses it).
+fn broadcast_rec_event(st: &BridgeState, turn_id: &str, ev: &Value) {
+    let recs: Vec<(String, Arc<Mutex<RecState>>)> = st.recorders.lock().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    let raw = ev.to_string();
+    for (ch, rs) in recs {
+        let Ok(mut g) = rs.lock() else { continue };
+        if g.turn_id != turn_id || g.finishing {
+            continue;
+        }
+        g.rec.apply(ev, &raw);
+        crate::server::push_event(&st.events, &ch, &raw);
+        return;
+    }
+}
+
+/// `{id, title}` of a sending session, for the queued chip's label.
+async fn sender_of(st: &BridgeState, id: &str) -> Value {
+    let title = match &st.db {
+        Some(db) => crate::server_store::load_chat(db, id).await.ok().flatten().and_then(|c| c["title"].as_str().map(String::from)),
+        None => None,
+    };
+    json!({ "id": id, "title": title.unwrap_or_default() })
+}
+
 /// Send a message into a session the way a window would: queued into its
 /// running turn, else as a new server-started turn.
 pub async fn deliver(st: &Arc<BridgeState>, chat_id: &str, msg: Value) -> Result<(), String> {
-    if let Some((_, turn)) = live_turn(st, chat_id) {
+    if let Some((tid, turn)) = live_turn(st, chat_id) {
         let m = chat_message(&msg).ok_or("bad message")?;
-        return agent_queue_msg(&turn, uuid(), m);
+        return queue_into(st, &tid, &turn, uuid(), m, None);
     }
     start_server_turn(st, chat_id, vec![msg], None).await.map(|_| ())
 }
@@ -591,7 +640,11 @@ pub async fn send_now(st: &Arc<BridgeState>, chat_id: &str) -> Result<usize, Str
     if queued > 0 && crate::work_agent::agent_send_now(&turn, None) {
         return Ok(queued);
     }
-    let msgs: Vec<Value> = turn.queue.lock().map(|mut q| q.drain(..).collect::<Vec<_>>()).unwrap_or_default()
+    let drained: Vec<(String, ChatMessage)> = turn.queue.lock().map(|mut q| q.drain(..).collect::<Vec<_>>()).unwrap_or_default();
+    if let Some((tid, _)) = live_turn(st, chat_id) {
+        notify_unqueued(st, &tid, drained.iter().map(|(id, _)| id.clone()).collect());
+    }
+    let msgs: Vec<Value> = drained
         .into_iter()
         .filter_map(|(_, m)| serde_json::to_value(m).ok())
         .collect();
@@ -607,10 +660,10 @@ pub async fn send_now(st: &Arc<BridgeState>, chat_id: &str) -> Result<usize, Str
     let n = msgs.len();
     match live_turn(st, chat_id) {
         // still winding down: put them back so they aren't lost
-        Some((_, t)) => {
+        Some((tid, t)) => {
             for m in msgs {
                 if let Some(cm) = chat_message(&m) {
-                    agent_queue_msg(&t, uuid(), cm)?;
+                    queue_into(st, &tid, &t, uuid(), cm, None)?;
                 }
             }
             Err("the running turn didn't stop in time; your message stays queued".into())
@@ -761,7 +814,8 @@ async fn session_control(st: &Arc<BridgeState>, lead_id: &str, action: &str, arg
                     let recs: Vec<_> = st.recorders.lock().map(|m|m.values().cloned().collect()).unwrap_or_default();
                     for rs in recs { if let Ok(mut r) = rs.lock() { if r.turn_id == tid {r.report_to = Some(lead_id.to_string());} } }
                 }
-                agent_queue_msg(&turn, uuid(), chat_message(&json!({"role":"user","content":msg})).ok_or("bad message")?)?;
+                let from = sender_of(st, lead_id).await;
+                queue_into(st, &tid, &turn, uuid(), chat_message(&json!({"role":"user","content":msg})).ok_or("bad message")?, Some(from))?;
                 Ok(format!("Queued into session {id}."))
             } else {
                 start_server_turn(st,&id,vec![json!({"role":"user","content":msg})],report.then(||lead_id.to_string())).await?;
@@ -948,8 +1002,8 @@ pub async fn cli_session(st: &Arc<BridgeState>, action: &str, args: &Value) -> R
                 return Err(format!("session {id} is a Chat-mode session; the CLI drives Work sessions only"));
             }
             let msg = json!({ "role": "user", "content": text });
-            if let Some((_, turn)) = live_turn(st, &id) {
-                agent_queue_msg(&turn, uuid(), chat_message(&msg).ok_or("bad message")?)?;
+            if let Some((tid, turn)) = live_turn(st, &id) {
+                queue_into(st, &tid, &turn, uuid(), chat_message(&msg).ok_or("bad message")?, None)?;
                 let mut out = live_ids(st, &id);
                 out["queued"] = json!(true);
                 out["id"] = json!(id);
@@ -1661,6 +1715,47 @@ mod tests {
         // while finalize writes the last copy it is still the only writer
         rs.lock().unwrap().finishing = true;
         assert!(live_sessions(&st).contains("chat"));
+    }
+
+    #[tokio::test]
+    async fn queued_message_is_announced_live_kept_in_snapshot_and_cleared_when_taken() {
+        let (st, rs, turn, dir) = recording().await;
+        let tid = rs.lock().unwrap().turn_id.clone();
+        let ch = work_channel(st.clone(), "channel".into(), Some(rs.clone()), turn.clone(), Some("chat".into()));
+        ch.send(WorkAgentEvent::Token { text: "Working.".into() }).unwrap();
+        let _ = crate::server::drain_events(&st.events, "channel");
+        let msg = chat_message(&json!({"role":"user","content":"also run the tests"})).unwrap();
+        queue_into(&st, &tid, &turn, "q1".into(), msg, Some(json!({"id":"lead","title":"Lead"}))).unwrap();
+        assert_eq!(turn.queue.lock().unwrap().len(), 1, "the engine still gets it");
+        let evs = crate::server::drain_events(&st.events, "channel");
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0]["type"], "queued");
+        assert_eq!(evs[0]["id"], "q1");
+        assert_eq!(evs[0]["message"]["content"], "also run the tests");
+        assert_eq!(evs[0]["from"]["title"], "Lead");
+        // a window reloading while it is pending: in the snapshot, not replayed
+        let snap = attach(&st, "chat");
+        let pq = &snap["snapshot"]["pendingQueue"];
+        assert_eq!(pq.as_array().unwrap().len(), 1);
+        assert_eq!(pq[0]["from"]["id"], "lead");
+        let reader = snap["channel"].as_str().unwrap().to_string();
+        assert!(crate::server::drain_events(&st.events, &reader).is_empty(), "no duplicate queued event");
+        // the engine takes it: it becomes the normal user message, no longer pending
+        let (ids, messages): (Vec<String>, Vec<ChatMessage>) = crate::acp::take_queue(&turn).into_iter().unzip();
+        ch.send(WorkAgentEvent::QueueDrained { ids, messages }).unwrap();
+        let g = rs.lock().unwrap();
+        assert_eq!(g.rec.snapshot()["pendingQueue"], json!([]));
+        assert!(g.rec.messages.iter().any(|m| m["role"] == "user" && m["content"] == "also run the tests"));
+        drop(g);
+        // removed untaken (chip ×): dropped from every follower
+        let m2 = chat_message(&json!({"role":"user","content":"never mind"})).unwrap();
+        queue_into(&st, &tid, &turn, "q2".into(), m2, None).unwrap();
+        crate::work_agent::agent_remove_msg(&turn, "q2").unwrap();
+        notify_unqueued(&st, &tid, vec!["q2".into()]);
+        assert_eq!(rs.lock().unwrap().rec.snapshot()["pendingQueue"], json!([]));
+        let kinds: Vec<String> = crate::server::drain_events(&st.events, &reader).iter().filter_map(|e| e["type"].as_str().map(String::from)).collect();
+        assert!(kinds.ends_with(&["queued".to_string(), "queueremoved".to_string()]), "{kinds:?}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]

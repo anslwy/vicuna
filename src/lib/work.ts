@@ -488,6 +488,10 @@ export type WorkAgentEvent =
   | { type: "displaynote"; text: string }
   | { type: "assistantimage"; data_url: string; caption?: string | null; filename?: string | null }
   | { type: "queuedrained"; ids: string[]; messages: ChatMsg[] }
+  // server: a message entered the turn's queue (any window or session) /
+  // left it untaken; `from` = the session that sent it
+  | { type: "queued"; id: string; message: ChatMsg; from?: { id: string; title?: string } }
+  | { type: "queueremoved"; ids: string[] }
   | { type: "toolstart"; name: string; args: Record<string, any> }
   | { type: "toolend"; name: string; output: string }
   | { type: "askrequest"; ask_id: string; question: string; options: string[]; multi?: boolean }
@@ -693,6 +697,7 @@ export type WorkTurnSnapshot = {
     pendingHead: { name: string; args: Record<string, any> } | null;
     pendingAsk: WorkAgentEvent | null;
     pendingAskRecords?: string[];
+    pendingQueue?: { id?: string; message?: ChatMsg | null; from?: { id: string; title?: string } | null }[];
   };
 };
 
@@ -770,8 +775,8 @@ export async function workTurnLive(turnId: string): Promise<boolean | null> {
 }
 
 /** Queue a steering prompt into a live turn (joins at the next round). */
-export async function queueWorkAgentMsg(turnId: string, id: string, message: ChatMsg): Promise<void> {
-  await invokeCmd<void>("work_agent_queue", { turnId, id, message });
+export async function queueWorkAgentMsg(turnId: string, id: string, message: ChatMsg, from?: { id: string; title?: string }): Promise<void> {
+  await invokeCmd<void>("work_agent_queue", { turnId, id, message, ...(from ? { from } : {}) });
 }
 
 /** Drop a still-queued steering prompt (composer chip removed). */
