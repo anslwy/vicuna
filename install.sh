@@ -35,9 +35,18 @@ resolve_asset_url() {
   printf '%s' "$url"
 }
 
+# AppImages (type 2) carry the magic "AI\002" at byte offset 8.
+is_appimage() {
+  [ -f "$1" ] && [ "$(od -An -c -j 8 -N 3 "$1" 2>/dev/null | tr -d ' ')" = 'AI002' ]
+}
+
 TMP_DIR="$(mktemp -d)"
 MOUNT_DIR=""
+STAGE=""
 cleanup() {
+  if [ -n "$STAGE" ]; then
+    rm -f "$STAGE"
+  fi
   if [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ]; then
     hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || true
   fi
@@ -120,7 +129,14 @@ install_linux() {
       else
         sudo dpkg -i "$deb_path"
       fi
-      echo "Installed Vicuna (.deb). Launch it with: vicuna"
+      echo "Installed Vicuna (.deb) as /usr/bin/vicuna."
+      # `vicuna` on PATH may be the headless CLI (scripts/install-cli.sh,
+      # ~/.local/bin usually comes first), so name the desktop app exactly.
+      resolved="$(command -v vicuna 2>/dev/null || true)"
+      if [ -n "$resolved" ] && [ "$resolved" != "/usr/bin/vicuna" ]; then
+        echo "Note: 'vicuna' on your PATH is $resolved (likely the Vicuna CLI), not the desktop app."
+      fi
+      echo "Launch it from your app menu (Vicuna) or with: /usr/bin/vicuna"
       ;;
     appimage)
       appimage_url="$(resolve_asset_url '_amd64\.AppImage')"
@@ -128,18 +144,49 @@ install_linux() {
         echo "Error: could not find a Linux .AppImage release asset for ${REPO}${TAG:+ ($TAG)}." >&2
         exit 1
       fi
+      # `vicuna` is reserved for the headless CLI (scripts/install-cli.sh
+      # installs to the same ~/.local/bin); the desktop AppImage is
+      # `vicuna-desktop`. Never write or delete `$install_dir/vicuna` here.
       install_dir="${VICUNA_INSTALL_DIR:-$HOME/.local/bin}"
       mkdir -p "$install_dir"
-      app_dest="$install_dir/vicuna"
+      app_dest="$install_dir/vicuna-desktop"
+      if [ -d "$app_dest" ]; then
+        echo "Error: $app_dest is a directory. Set VICUNA_INSTALL_DIR or remove it." >&2
+        exit 1
+      fi
+      if [ -e "$app_dest" ] && ! is_appimage "$app_dest" && [ "${VICUNA_FORCE:-}" != "1" ]; then
+        echo "Error: $app_dest exists and isn't a Vicuna AppImage. Set VICUNA_INSTALL_DIR, or VICUNA_FORCE=1 to replace it." >&2
+        exit 1
+      fi
       echo "Downloading $appimage_url..."
       curl -fL --progress-bar "$appimage_url" -o "$TMP_DIR/Vicuna.AppImage"
-      chmod +x "$TMP_DIR/Vicuna.AppImage"
-      mv -f "$TMP_DIR/Vicuna.AppImage" "$app_dest"
+      if ! is_appimage "$TMP_DIR/Vicuna.AppImage"; then
+        echo "Error: downloaded file is not an AppImage; nothing was changed." >&2
+        exit 1
+      fi
+      # Stage beside the target, then rename: same filesystem, so the swap is
+      # atomic and a failed copy leaves the previous install untouched.
+      STAGE="$install_dir/.vicuna-desktop.new.$$"
+      cp "$TMP_DIR/Vicuna.AppImage" "$STAGE"
+      chmod 755 "$STAGE"
+      mv -f "$STAGE" "$app_dest"
+      STAGE=""
       echo "Installed Vicuna to $app_dest"
-      case ":${PATH:-}:" in
-        *":$install_dir:"*) echo "Launch it with: vicuna" ;;
-        *) echo "Add $install_dir to your PATH, then launch it with: vicuna" ;;
-      esac
+
+      legacy="$install_dir/vicuna"
+      if [ -e "$legacy" ] && is_appimage "$legacy"; then
+        echo "Note: $legacy is an older Vicuna desktop AppImage; it was left in place."
+        echo "      Remove it (rm \"$legacy\") to free 'vicuna' for the Vicuna CLI."
+      fi
+
+      if [ "$(command -v vicuna-desktop 2>/dev/null || true)" = "$app_dest" ]; then
+        echo "Launch it with: vicuna-desktop"
+      else
+        case ":${PATH:-}:" in
+          *":$install_dir:"*) echo "Launch it with: $app_dest" ;;
+          *) echo "Add $install_dir to your PATH, then launch it with: vicuna-desktop (or run $app_dest)" ;;
+        esac
+      fi
       ;;
     *)
       echo "Error: unknown VICUNA_LINUX_FORMAT '$format' (expected 'appimage' or 'deb')." >&2
