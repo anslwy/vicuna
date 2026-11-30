@@ -168,6 +168,14 @@ The CLI also drives any running server directly (`vicuna session`, `vicuna sched
 
 ## Architecture
 
+### Leads across servers
+
+<img src="docs/assets/lead-network.jpg" alt="A client and two servers, each with a Lead session and its workers. The Leads connect across machines, and messaging apps attach to Leads and workers." width="100%" />
+
+Each server (and the desktop app) can have its own Lead session. A Lead can create, message, stop, archive and delete worker sessions on its own server or on any other server you have saved, and each worker can run a different harness. You can attach a messaging app (Telegram, Discord or Slack) to a Lead or to any worker and talk to it from your phone.
+
+### Components
+
 - **Unified Rust backend (`src-tauri/src/server/`):** `vicuna serve`, the dev bridge, and the desktop app's embedded server all run the same HTTP/SSE backend backed by SQLite (`vicuna.db`). The server persists sessions, turns, schedules, and tool transcripts. A run on a remote host keeps going when you close your laptop.
 - **Multi-harness drivers (`src-tauri/src/`):** native adapters for `claude` (`claude -p` stream-json), `codex` (`codex app-server` JSON-RPC), `opencode` / `agy` (ACP), `fx`, `pi` (`pi --mode rpc` + bridge extension), and third-party ACP plugin harnesses (`plugin_harness.rs`), plus unified subscription quota polling (`work_usage.rs`) and `vicuna-mcp` (`vicuna_mcp.rs`) for cross-session tools.
 - **Desktop shell & frontend (`src-tauri/src/lib.rs`, `src/`):** Tauri 2 shell + SvelteKit / Svelte 5 UI with CodeMirror 6 (Vim mode + Markdown preview), Fork-style Git panel (`git_panel.rs`), xterm.js PTY terminal, and runtime-synced built-in/plugin themes.
