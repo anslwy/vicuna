@@ -6,8 +6,8 @@ use std::time::Duration;
 // optional headless server, installed with scripts/install-cli.sh.)
 
 /// PATH entries of this process. GUI apps launched from Finder get a sparse
-/// system PATH, so this alone misses user bins like `~/.local/bin` — every
-/// consumer below works off `cli_all_path_dirs` (process + login shell).
+/// system PATH, so this alone misses user bins like `~/.local/bin`; callers
+/// merge it with `cli_shell_path_dirs` (the login shell's PATH).
 pub(crate) fn cli_path_dirs() -> Vec<std::path::PathBuf> {
     let sep = if cfg!(windows) { ';' } else { ':' };
     std::env::var("PATH")
@@ -74,15 +74,4 @@ pub(crate) async fn cli_shell_path_dirs() -> Vec<std::path::PathBuf> {
         .filter(|s| !s.trim().is_empty())
         .map(std::path::PathBuf::from)
         .collect()
-}
-
-/// Effective search path: process dirs first, then login-shell extras.
-pub(crate) fn cli_all_path_dirs(shell_dirs: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    for d in cli_path_dirs().iter().chain(shell_dirs) {
-        if !out.iter().any(|e| e == d) {
-            out.push(d.clone());
-        }
-    }
-    out
 }

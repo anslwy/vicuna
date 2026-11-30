@@ -664,17 +664,6 @@ mod work_tests {
         assert_eq!(dirs, vec![login_bin, shared, app_only]);
     }
 
-    #[test]
-    fn cli_all_path_dirs_merges_without_dupes() {
-        let a = std::path::PathBuf::from("/usr/bin");
-        let b = std::path::PathBuf::from("/tmp/fake-home/.local/bin");
-        let merged = cli_all_path_dirs(&[a.clone(), b.clone()]);
-        // process PATH always contributes; shell extras append once each
-        assert!(merged.contains(&b));
-        assert_eq!(merged.iter().filter(|d| *d == &a).count(), 1);
-        assert_eq!(merged.iter().filter(|d| *d == &b).count(), 1);
-    }
-
     /// Login-shell probe is read-only and must see at least the system dirs.
     #[cfg(not(windows))]
     #[tokio::test]
