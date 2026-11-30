@@ -70,7 +70,8 @@ if [ -e "$dest" ] && [ "${VICUNA_FORCE:-}" != "1" ]; then
     # an AppImage (older desktop installs used this name). Don't run it to
     # probe --version (that launches the GUI) and never replace it here.
     die "$dest is an AppImage (older Vicuna desktop installs used this name), so it was left alone. The desktop app now installs as vicuna-desktop (rerun install.sh). If $dest is that old desktop app, move it aside yourself (mv \"$dest\" \"$dest.old\") and run this again, or set VICUNA_INSTALL_DIR."
-  elif grep -q "Installed by Vicuna" "$dest" 2>/dev/null; then
+  fi
+  if grep -q "Installed by Vicuna" "$dest" 2>/dev/null; then
     say "Replacing the old Vicuna launcher at $dest (vicuna open does its job now)."
   elif "$dest" --version 2>/dev/null | grep -q '^vicuna '; then
     :
