@@ -951,7 +951,13 @@ jobs:
             $env:VICUNA_VERSION='v${{ inputs.version }}'; irm https://raw.githubusercontent.com/anslwy/vicuna/main/install.ps1 | iex
             ```
 
-            All builds talk to Ollama at `http://localhost:11434`: install Ollama and run `ollama serve` (or start it from Settings → Models).
+            ## First run
+
+            1. Open Vicuna and switch the composer to **Work**.
+            2. Select a supported CLI you have installed and signed in (Claude Code, Codex, Antigravity, OpenCode, `fx`, `pi`) and a model.
+            3. Choose a workspace folder and send a prompt.
+
+            Ollama is optional and only needed for Chat mode with local models (`http://localhost:11434`; run `ollama serve` or start it from Settings → Models).
 
             ## Vicuna server (headless, for a VPS or another machine)
 
