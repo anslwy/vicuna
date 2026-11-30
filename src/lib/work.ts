@@ -609,6 +609,12 @@ export interface WorkTurnParams extends McpSelection {
   /** server mode: lead session the server reports to when this turn ends */
   reportTo?: string | null;
   onEvent: (ev: WorkAgentEvent) => void;
+  /** Called synchronously when a BridgeChannel is created so the caller can
+   *  stop it on force-settle, resync, or session deletion. */
+  onChannel?: (close: () => void) => void;
+  /** Called if the BridgeChannel detects a sleep/network gap or a reaped
+   *  reader queue so the caller can reconcile/resync with the server. */
+  onGap?: () => void;
 }
 
 /** Start a backend agent turn. Resolves with the turn id once the loop is
@@ -637,7 +643,14 @@ export async function startWorkAgentTurn(p: WorkTurnParams): Promise<string> {
     return await invoke<string>("work_agent_start", { ...args, onEvent: ch });
   }
   const ch = new BridgeChannel();
-  ch.onmessage = (ev) => p.onEvent(ev as WorkAgentEvent);
+  p.onChannel?.(() => ch.stop());
+  ch.onGap = () => p.onGap?.();
+  ch.onGone = () => p.onGap?.();
+  ch.onmessage = (ev) => {
+    const wev = ev as WorkAgentEvent;
+    if (wev.type === "done" || wev.type === "error") ch.stop();
+    p.onEvent(wev);
+  };
   try {
     return await bridgeInvoke("work_agent_start", { ...args, onEvent: ch.marker() });
   } catch (e) {
@@ -647,16 +660,24 @@ export async function startWorkAgentTurn(p: WorkTurnParams): Promise<string> {
 }
 
 /** A Work turn the server is still running for this session (the window that
- *  started it closed or reloaded). Only remote servers / bridged browsers keep
- *  turns across windows; local Tauri turns end with their window.
- *  Keyed by Vicuna session id. */
-export async function liveWorkTurns(): Promise<Record<string, { turnId: string; channel: string; startedMs?: number }>> {
+ *  started it closed or reloaded). Returns `null` when the server/bridge could
+ *  not be reached so reconciliation never mistakes a network blip for a
+ *  finished turn. Keyed by Vicuna session id. */
+export async function liveWorkTurnsOrNull(): Promise<Record<string, { turnId: string; channel: string; startedMs?: number }> | null> {
   if (useLocalIpc()) return {};
   try {
     return ((await bridgeInvoke("work_agent_live", {})) ?? {}) as Record<string, { turnId: string; channel: string; startedMs?: number }>;
   } catch {
-    return {}; // older server without the command, or bridge down
+    return null; // older server without the command, or bridge/network down
   }
+}
+
+/** A Work turn the server is still running for this session (the window that
+ *  started it closed or reloaded). Only remote servers / bridged browsers keep
+ *  turns across windows; local Tauri turns end with their window.
+ *  Keyed by Vicuna session id. */
+export async function liveWorkTurns(): Promise<Record<string, { turnId: string; channel: string; startedMs?: number }>> {
+  return (await liveWorkTurnsOrNull()) ?? {};
 }
 
 /** Server-side recording of a live turn (server mode): the transcript so far,
@@ -698,10 +719,22 @@ export function serverRecordsTurns(): Promise<boolean> {
   return serverPersistCache;
 }
 
-/** Follow an already-running turn's event stream (see liveWorkTurns). */
-export function attachWorkAgentTurn(channel: string, onEvent: (ev: WorkAgentEvent) => void): void {
+/** Follow an already-running turn's event stream (see liveWorkTurns).
+ *  Returns a stop handle for the underlying BridgeChannel. */
+export function attachWorkAgentTurn(
+  channel: string,
+  onEvent: (ev: WorkAgentEvent) => void,
+  opts?: { onGap?: () => void }
+): () => void {
   const ch = new BridgeChannel(channel);
-  ch.onmessage = (ev) => onEvent(ev as WorkAgentEvent);
+  ch.onGap = () => opts?.onGap?.();
+  ch.onGone = () => opts?.onGap?.();
+  ch.onmessage = (ev) => {
+    const wev = ev as WorkAgentEvent;
+    if (wev.type === "done" || wev.type === "error") ch.stop();
+    onEvent(wev);
+  };
+  return () => ch.stop();
 }
 
 /** Interrupt a running turn (double-Esc, Stop, chat deleted). */
