@@ -1,10 +1,10 @@
 # Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+When Windows releases are Authenticode-signed, signing is free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
 ## Signing Scope
 
-Windows release binaries (`vicuna.exe`, bundled `lb.exe`, and the NSIS installer `Vicuna_<version>_x64-setup.exe`) are built exclusively on GitHub-hosted runners from this public repository's `main` branch via [`.github/workflows/release.yml`](.github/workflows/release.yml) and submitted to SignPath for Authenticode signing before publication.
+Windows release binaries (`vicuna.exe`, bundled `lb.exe`, and the NSIS installer `Vicuna_<version>_x64-setup.exe`) are built exclusively on GitHub-hosted runners from this public repository's `main` branch via [`.github/workflows/release.yml`](.github/workflows/release.yml). Authenticode signing is conditional: it is applied only when signing is configured for the release. Otherwise the workflow falls back to unsigned installers (as in v0.1.4), which Windows SmartScreen may warn about. Updater signatures (minisign, used by in-app updates) are separate from Authenticode and are required for stable releases (dev builds may omit them when unconfigured).
 
 macOS release binaries (`.dmg` and CLI) are signed with an Apple Developer ID certificate and notarized by Apple in the same workflow.
 

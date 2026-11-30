@@ -1,7 +1,7 @@
 {
   "name": "vicuna",
   "version": "0.1.4",
-  "description": "Vicuna — minimal desktop chat client for Ollama",
+  "description": "Vicuna — minimal desktop app for coding agents (Work) and Ollama chat",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
