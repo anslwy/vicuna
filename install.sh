@@ -35,9 +35,18 @@ resolve_asset_url() {
   printf '%s' "$url"
 }
 
+# AppImages (type 2) carry the magic "AI\002" at byte offset 8.
+is_appimage() {
+  [ -f "$1" ] && [ "$(od -An -c -j 8 -N 3 "$1" 2>/dev/null | tr -d ' ')" = 'AI002' ]
+}
+
 TMP_DIR="$(mktemp -d)"
 MOUNT_DIR=""
+STAGE=""
 cleanup() {
+  if [ -n "$STAGE" ]; then
+    rm -f "$STAGE"
+  fi
   if [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ]; then
     hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || true
   fi
@@ -120,7 +129,23 @@ install_linux() {
       else
         sudo dpkg -i "$deb_path"
       fi
-      echo "Installed Vicuna (.deb). Launch it with: vicuna"
+      # The package installs the desktop app as /usr/bin/vicuna (fixed by
+      # the package name). A bare `vicuna` may resolve to the Vicuna CLI
+      # (~/.local/bin usually comes first on PATH). Newer packages
+      # give the menu entry an absolute Exec; older ones run `vicuna`
+      # through PATH, so their menu entry can start the CLI instead.
+      # (VICUNA_DEB_DESKTOP_FILE only exists for tests.)
+      echo "Installed Vicuna (.deb) as /usr/bin/vicuna."
+      resolved="$(command -v vicuna 2>/dev/null || true)"
+      desktop_file="${VICUNA_DEB_DESKTOP_FILE:-/usr/share/applications/Vicuna.desktop}"
+      if [ -n "$resolved" ] && [ "$resolved" != "/usr/bin/vicuna" ] \
+        && grep -qx 'Exec=vicuna' "$desktop_file" 2>/dev/null; then
+        echo "Note: 'vicuna' on your PATH is $resolved (the Vicuna CLI), which shadows the desktop app."
+        echo "      This package's app menu entry runs 'vicuna' through PATH, so it can start the CLI instead."
+        echo "Launch it with: /usr/bin/vicuna"
+      else
+        echo "Launch it from your app menu (Vicuna) or with: /usr/bin/vicuna"
+      fi
       ;;
     appimage)
       appimage_url="$(resolve_asset_url '_amd64\.AppImage')"
@@ -128,18 +153,67 @@ install_linux() {
         echo "Error: could not find a Linux .AppImage release asset for ${REPO}${TAG:+ ($TAG)}." >&2
         exit 1
       fi
+      # `vicuna` is reserved for the headless CLI (scripts/install-cli.sh
+      # installs to the same ~/.local/bin); the desktop AppImage is
+      # `vicuna-desktop`. Never write or delete `$install_dir/vicuna` here.
       install_dir="${VICUNA_INSTALL_DIR:-$HOME/.local/bin}"
       mkdir -p "$install_dir"
-      app_dest="$install_dir/vicuna"
+      app_dest="$install_dir/vicuna-desktop"
+      # Never write through a symlink (dangling ones included) or onto a
+      # directory, even with VICUNA_FORCE: the replacement must land on a
+      # plain file at exactly this path.
+      check_dest() {
+        if [ -L "$app_dest" ]; then
+          echo "Error: $app_dest is a symlink; refusing to replace it. Remove it or set VICUNA_INSTALL_DIR." >&2
+          exit 1
+        fi
+        if [ -d "$app_dest" ]; then
+          echo "Error: $app_dest is a directory; refusing to replace it. Remove it or set VICUNA_INSTALL_DIR." >&2
+          exit 1
+        fi
+        if [ -e "$app_dest" ] && ! is_appimage "$app_dest" && [ "${VICUNA_FORCE:-}" != "1" ]; then
+          echo "Error: $app_dest exists and isn't an AppImage. Set VICUNA_INSTALL_DIR, or VICUNA_FORCE=1 to replace it." >&2
+          exit 1
+        fi
+      }
+      check_dest
       echo "Downloading $appimage_url..."
       curl -fL --progress-bar "$appimage_url" -o "$TMP_DIR/Vicuna.AppImage"
-      chmod +x "$TMP_DIR/Vicuna.AppImage"
-      mv -f "$TMP_DIR/Vicuna.AppImage" "$app_dest"
+      if ! is_appimage "$TMP_DIR/Vicuna.AppImage"; then
+        echo "Error: downloaded file is not an AppImage; nothing was changed." >&2
+        exit 1
+      fi
+      # Stage in an unpredictable file beside the target (same filesystem),
+      # then rename over it. `mv -T` treats the target as a file name only,
+      # so it can never move the stage *into* a directory; rename(2) also
+      # replaces a symlink itself rather than following it. A failure at any
+      # point leaves the previous install untouched; cleanup removes the stage.
+      STAGE="$(mktemp "$install_dir/.vicuna-desktop.XXXXXXXXXX")"
+      cp "$TMP_DIR/Vicuna.AppImage" "$STAGE"
+      chmod 755 "$STAGE"
+      check_dest
+      mv -fT "$STAGE" "$app_dest"
+      STAGE=""
       echo "Installed Vicuna to $app_dest"
-      case ":${PATH:-}:" in
-        *":$install_dir:"*) echo "Launch it with: vicuna" ;;
-        *) echo "Add $install_dir to your PATH, then launch it with: vicuna" ;;
-      esac
+
+      # Older installers put the AppImage at $install_dir/vicuna, the name the
+      # Vicuna CLI now uses. Never touch it here; the magic bytes only show it
+      # is *an* AppImage, not which one, so just describe a manual check.
+      legacy="$install_dir/vicuna"
+      if [ ! -L "$legacy" ] && is_appimage "$legacy"; then
+        echo "Note: $legacy is an AppImage (older Vicuna desktop installs used that name). It was left untouched."
+        echo "      If it is the old Vicuna desktop app and you want 'vicuna' for the Vicuna CLI, check it first,"
+        echo "      e.g. compare it with $app_dest (cmp) or move it aside: mv \"$legacy\" \"$legacy.old\""
+      fi
+
+      if [ "$(command -v vicuna-desktop 2>/dev/null || true)" = "$app_dest" ]; then
+        echo "Launch it with: vicuna-desktop"
+      else
+        case ":${PATH:-}:" in
+          *":$install_dir:"*) echo "Launch it with: $app_dest" ;;
+          *) echo "Add $install_dir to your PATH, then launch it with: vicuna-desktop (or run $app_dest)" ;;
+        esac
+      fi
       ;;
     *)
       echo "Error: unknown VICUNA_LINUX_FORMAT '$format' (expected 'appimage' or 'deb')." >&2
