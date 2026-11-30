@@ -106,7 +106,7 @@ Browse Explore for themes, sandboxed panels, messaging bridges, MCP plugins, and
 
 ### Desktop app
 
-macOS builds (`.dmg` and CLI) are signed with an Apple Developer ID certificate and notarized by Apple. The v0.1.4 Windows installer is **unsigned** (no Authenticode signature; in-app updates are still verified with separate updater signatures), so Windows SmartScreen may show a "Windows protected your PC" warning on first launch — choose **More info → Run anyway**. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the signing policy.
+macOS builds (`.dmg` and CLI) are signed with an Apple Developer ID certificate and notarized by Apple. The v0.1.4 Windows installer is **unsigned** (no Authenticode signature; in-app updates are still verified with separate updater signatures), so Windows SmartScreen may warn on first launch. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for the signing policy.
 
 **macOS / Linux:**
 
@@ -124,7 +124,7 @@ irm https://raw.githubusercontent.com/anslwy/vicuna/main/install.ps1 | iex
 
 1. Open Vicuna and switch the composer to **Work**.
 2. Select a harness you have installed and signed in — Claude Code, Codex, Antigravity, OpenCode, `fx`, `pi`, or an ACP harness plugin — and a model.
-3. Choose a workspace folder and send a prompt.
+3. Choose a workspace folder (or **No workspace**) and send a prompt.
 
 Ollama is optional: only Chat mode with local models needs it (see [Prerequisites](#prerequisites)).
 
