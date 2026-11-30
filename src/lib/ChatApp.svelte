@@ -50,7 +50,8 @@
   import { createTurnReplyRoute } from "$lib/turnReply";
   import { stopReconcileAction, STOP_RECONCILE_DELAYS_MS } from "$lib/stopReconcile";
   import { isPluginEngine, pluginHarnessName, pluginEngineIcon } from "$lib/pluginHarness";
-  import { sessionPick, missingHarnessReason, handoffAt, labelHarness, workspaceHandoffLabels, latestSummaryIndex, canClearContext, isAssistantReply, undoMessageRange } from "$lib/sessionEngine";
+  import { sessionPick, missingHarnessReason, handoffAt, labelHarness, workspaceHandoffLabels, latestSummaryIndex, canClearContext, isAssistantReply, undoMessageRange, latestContextStartIndex } from "$lib/sessionEngine";
+  import { workContextTokens, workWindowSource, harnessSpent } from "$lib/ctxUsage";
   import { followUpSendsNow, parseSendNow, runningPlaceholder, queuedHint } from "$lib/followUp";
   import { promptHistoryStepDir, historyCaretPos } from "$lib/promptHistory";
   import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
@@ -4955,12 +4956,52 @@
   const workCtx = $derived.by(() => {
     const c = activeChat;
     if (composerMode !== "work") return null;
-    // Harness model picks don't report their context limit. A new session
-    // has no history to count, and the Chat model's window doesn't apply.
-    if (!c?.messages.length) return { used: 0, frac: null, model: workModel };
-    const used = estimateWorkTokens(compactedHistory(c.messages));
-    const win = ctxWindow > 0 ? ctxWindow : 32768;
-    return { used, frac: Math.min(1, used / win) };
+    // A new session has no history to count yet.
+    if (!c?.messages.length) {
+      return workCtxWindow ? { used: 0, frac: 0 } : { used: 0, frac: null, model: workCtxModel };
+    }
+    // After a harness/workspace handoff the new session only got the capped
+    // history preamble, so count that instead of the full transcript.
+    let handoff = -1;
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      if (handoffAt(c.messages, i)) { handoff = i; break; }
+    }
+    const used = workContextTokens(c.messages.map(toHistory), latestContextStartIndex(c.messages), handoff, estimateWorkTokens);
+    // unknown window (harness doesn't say, model not in the table): no fake %
+    if (!workCtxWindow) return { used, frac: null, model: workCtxModel };
+    return { used, frac: Math.min(1, used / workCtxWindow) };
+  });
+
+  /** The Work model the ring measures against: the harness the session is
+   *  picked to run on now (so a switch shows right away), else the newest
+   *  reply's model. Not the Chat-mode `selectedModel`. */
+  const workCtxModel = $derived.by(() => {
+    const c = activeChat;
+    if (composerMode !== "work") return null;
+    if (workEngineInfo && composerMode === "work") return workReplyModel(null, workModel, engineId(workEngineInfo));
+    const msgs = c?.messages ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role === "assistant" && m.model?.trim()) return m.model;
+    }
+    return null;
+  });
+  let workCtxWindow = $state<number | null>(null);
+  let workCtxSeq = 0;
+  $effect(() => {
+    if (!ready) return;
+    const src = workWindowSource(workCtxModel);
+    const models = openrouter.openrouterModels;
+    const seq = ++workCtxSeq;
+    if (!src) { workCtxWindow = null; return; }
+    if (src.kind === "known") { workCtxWindow = src.tokens; return; }
+    if (src.kind === "openrouter") {
+      workCtxWindow = findOpenRouterModel(models, `openrouter:${src.id}`)?.contextLength || null;
+      return;
+    }
+    void modelContextLength(src.model).catch(() => null).then((len) => {
+      if (seq === workCtxSeq) workCtxWindow = len || null;
+    });
   });
 
   /** total OpenRouter spend for the open Work session: sum of per-message
@@ -4969,11 +5010,9 @@
   const workSpent = $derived.by(() => {
     const c = activeChat;
     if (!c || (c.mode ?? "chat") !== "work") return 0;
-    let total = 0;
-    for (const m of c.messages) {
-      if (typeof m.genCost === "number" && Number.isFinite(m.genCost)) total += m.genCost;
-    }
-    return total;
+    // only the harness it runs on now: costs from before a harness switch
+    // belong to the previous session
+    return harnessSpent(c.messages, labelHarness);
   });
 
   /** keep the composer backdrop scrolled with the textarea */
