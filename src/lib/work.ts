@@ -8,6 +8,7 @@ import type { McpEnabledMap, McpSelection } from "./mcp";
 import type { ChatMsg } from "./ollama";
 import { isTauriRuntime } from "./ollama";
 import { invokeOrBridge, BridgeChannel, bridgeInvoke, bridgeAvailable, isRemoteServer, isServerBacked, useLocalIpc } from "./bridge";
+import { isTransportError } from "./connection";
 import type { Chat } from "./store";
 import type { OpencodeModels, WorkEngineInfo } from "./workGate";
 // pure formatters live in toolFormat.ts (node-testable; the server ports them)
@@ -713,8 +714,10 @@ export async function stopWorkAgentTurn(turnId: string): Promise<void> {
   }
   try {
     await bridgeInvoke("work_agent_stop", { turnId });
-  } catch {
-    /* turn already gone (bridge down or settled) */
+  } catch (e) {
+    // an answered error means the turn is already gone; no answer means the
+    // Stop never reached the server, which the caller must surface
+    if (isTransportError(e) || e instanceof TypeError) throw e;
   }
 }
 

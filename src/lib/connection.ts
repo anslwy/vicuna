@@ -88,3 +88,12 @@ export function reportStreamLost() {
   set(nextConnectionState(state, "stream-lost", Date.now()));
   scheduleProbe();
 }
+
+/** Transport-level failure from `server_call` (the server never answered),
+ *  as opposed to an HTTP/app error that proves it is reachable. */
+export function isTransportError(e: unknown): boolean {
+  const m = String((e as any)?.message ?? e).toLowerCase();
+  // shapes of servers.rs `transport_error`, plus a proxy (tailscale serve)
+  // answering 502-504 because the server behind it is gone
+  return /did not answer in time|cannot reach|^https?:\/\/\S+: |http 50[234]|timed out/.test(m);
+}

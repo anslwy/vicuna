@@ -20,7 +20,7 @@
 // When none is present the call fails with the usual desktop error.
 
 import { searchLoadedChats, type LoadedChat } from "./serverSearch";
-import { POLL_FAILS_FOR_LOST, reportStreamLost, reportTransportFailure, reportTransportOk, setConnectionProbe } from "./connection";
+import { POLL_FAILS_FOR_LOST, reportStreamLost, reportTransportFailure, reportTransportOk, setConnectionProbe, isTransportError } from "./connection";
 import { parseHashToken, stripHashToken } from "./webToken";
 
 export function isTauriRuntime(): boolean {
@@ -258,14 +258,6 @@ export async function bridgeAvailable(): Promise<boolean> {
   }
 }
 
-/** Transport-level failure from `server_call` (the server never answered),
- *  as opposed to an HTTP/app error that proves it is reachable. */
-function isTransportError(e: unknown): boolean {
-  const m = String((e as any)?.message ?? e).toLowerCase();
-  // shapes of servers.rs `transport_error`, plus a proxy (tailscale serve)
-  // answering 502-504 because the server behind it is gone
-  return /did not answer in time|cannot reach|^https?:\/\/\S+: |http 50[234]|timed out/.test(m);
-}
 
 // Ping used while the connection is marked lost (short timeout).
 setConnectionProbe(async () => {
@@ -295,7 +287,7 @@ async function pollOnce(id: string, signal?: AbortSignal): Promise<any> {
     return await invoke<any>("server_call", { id: TRANSPORT, path: `/poll/${id}?wait=${POLL_WAIT_MS}`, body: null, timeoutMs: POLL_WAIT_MS + 10000 });
   }
   const res = await fetch(`${bridgeBase()}/poll/${id}?wait=${POLL_WAIT_MS}`, { headers: bridgeHeaders(false), signal });
-  if (!res.ok) throw new Error(`poll ${res.status}`);
+  if (!res.ok) throw new Error(res.status >= 502 && res.status <= 504 ? `HTTP ${res.status}` : `poll ${res.status}`);
   return await res.json();
 }
 
@@ -354,13 +346,15 @@ export class BridgeChannel {
         }
       }
       return true;
-    } catch {
+    } catch (e) {
       if (this.stopped) return true;
+      // a fetch that throws never reached the server; an aborted one is ours
+      const pollErr = e instanceof TypeError ? null : e;
       // repeated poll failures mean the bridge/server went away mid-turn —
       // surface it as an error event instead of hanging. A remote server
       // gets more slack (network blips), ~15s instead of ~2s.
       this.failures += 1;
-      if (this.failures >= POLL_FAILS_FOR_LOST) reportTransportFailure();
+      if (this.failures >= POLL_FAILS_FOR_LOST && (pollErr === null || isTransportError(pollErr))) reportTransportFailure();
       if (this.failures >= (isServerBacked() ? 40 : 10)) {
         this.stop();
         reportStreamLost();
@@ -395,6 +389,10 @@ export async function bridgeInvoke(cmd: string, args: Record<string, any>): Prom
   } catch (e) {
     reportTransportFailure();
     throw e;
+  }
+  if (res.status >= 502 && res.status <= 504) {
+    reportTransportFailure();
+    throw new Error(`bridge ${cmd} failed: HTTP ${res.status}`);
   }
   reportTransportOk();
   if (res.status === 401)

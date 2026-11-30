@@ -1599,7 +1599,11 @@
     const turnId = workTurnIds.get(id);
     if (turnId) {
       workStopIds.add(id);
-      void stopWorkAgentTurn(turnId).catch(() => {});
+      if (conn.lost) flashNotice("Connection to the server is lost — the Stop may not reach it. Reload once reconnected.");
+      void stopWorkAgentTurn(turnId).catch((e) => {
+        // never let a Stop look acknowledged when it didn't reach the server
+        error = `Stop didn't reach the server (${String((e as any)?.message ?? e)}). Reload once reconnected and stop again.`;
+      });
       workTurnIds.delete(id);
     }
     workTurnSeqByChat.delete(id);
