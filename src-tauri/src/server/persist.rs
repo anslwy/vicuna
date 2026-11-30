@@ -129,6 +129,7 @@ pub fn is_content_event(kind: &str) -> bool {
         kind,
         "token" | "think" | "model" | "roundstart" | "roundend" | "displaynote" | "queuedrained" | "toolstart" | "toolend"
             | "bgcompleted" | "contextcompacted" | "status"
+            | "queued" | "queueremoved"
     )
 }
 
@@ -155,6 +156,10 @@ pub struct Recorder {
     /// ask-log records answered while a tool-result <details> card is open,
     /// flushed right after </details> on toolend
     pending_ask_records: Vec<String>,
+    /// messages queued into the running turn that the engine has not taken
+    /// yet (`queued` events; `queuedrained` / `queueremoved` clear them), so
+    /// a window that reattaches still shows them as queued
+    pending_queue: Vec<Value>,
     /// messages changed since the last write
     pub dirty: bool,
     /// a user message was added (bumps the session's activity time)
@@ -190,6 +195,7 @@ impl Recorder {
             pending_head: None,
             pending_ask: None,
             pending_ask_records: Vec::new(),
+            pending_queue: Vec::new(),
             dirty: false,
             touched: false,
             shown_images: Vec::new(),
@@ -294,7 +300,23 @@ impl Recorder {
                 }
             }
             "contextcompacted" => self.append(&format!("\n{}\n", text("note"))),
+            "queued" => {
+                let id = text("id");
+                if !id.is_empty() && !self.pending_queue.iter().any(|q| q["id"] == id.as_str()) {
+                    let mut q = json!({ "id": id, "message": ev.get("message").cloned().unwrap_or(Value::Null) });
+                    if let Some(from) = ev.get("from").filter(|v| v.is_object()) {
+                        q["from"] = from.clone();
+                    }
+                    self.pending_queue.push(q);
+                }
+            }
+            "queueremoved" => {
+                let ids: Vec<String> = ev.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                self.pending_queue.retain(|q| !ids.iter().any(|id| q["id"] == id.as_str()));
+            }
             "queuedrained" => {
+                let ids: Vec<String> = ev.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                self.pending_queue.retain(|q| !ids.iter().any(|id| q["id"] == id.as_str()));
                 for q in ev.get("messages").and_then(Value::as_array).cloned().unwrap_or_default() {
                     let mut u = json!({ "role": "user", "content": q.get("content").and_then(Value::as_str).unwrap_or("") });
                     if let Some(imgs) = q.get("images").filter(|v| v.is_array()) {
@@ -395,6 +417,7 @@ impl Recorder {
             "pendingHead": self.pending_head.as_ref().map(|(n, a, _)| json!({ "name": n, "args": a })),
             "pendingAsk": self.pending_ask,
             "pendingAskRecords": self.pending_ask_records,
+            "pendingQueue": self.pending_queue,
         })
     }
 }
@@ -724,11 +747,20 @@ mod tests {
         assert_eq!(m["genCost"], 0.002);
         assert!(r.dirty);
 
+        // queued (from another session) but not taken yet: pending only
+        r.apply(&json!({"type": "queued", "id": "q1", "message": {"role": "user", "content": "and now?"}, "from": {"id": "lead", "title": "Lead"}}), "");
+        r.apply(&json!({"type": "queued", "id": "q1", "message": {"role": "user", "content": "and now?"}}), "");
+        assert_eq!(r.messages.len(), 2, "pending messages are not transcript yet");
+        assert_eq!(r.snapshot()["pendingQueue"], json!([{"id": "q1", "message": {"role": "user", "content": "and now?"}, "from": {"id": "lead", "title": "Lead"}}]));
+        r.apply(&json!({"type": "queued", "id": "q9", "message": {"role": "user", "content": "drop me"}}), "");
+        r.apply(&json!({"type": "queueremoved", "ids": ["q9"]}), "");
+        assert_eq!(r.snapshot()["pendingQueue"].as_array().unwrap().len(), 1);
         // queued prompt: user bubble + fresh assistant bubble, index moves
         r.apply(&json!({"type": "queuedrained", "ids": ["q1"], "messages": [{"role": "user", "content": "and now?"}]}), "");
         assert_eq!(r.messages.len(), 4);
         assert_eq!(r.cur, 3);
         assert_eq!(r.messages[2], json!({"role": "user", "content": "and now?"}));
+        assert_eq!(r.snapshot()["pendingQueue"], json!([]), "taken: no longer pending");
         assert_eq!(r.messages[3], json!({"role": "assistant", "content": "", "thinking": "", "model": "opencode/deepseek"}));
         assert!(r.touched);
 

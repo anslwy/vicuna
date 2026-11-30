@@ -45,7 +45,7 @@ use crate::acp::AcpState;
 use crate::browser::BrowserState;
 use crate::mcp::McpManager;
 use crate::work_agent::{
-    agent_queue_msg, agent_remove_msg, agent_stop, WorkAgentState,
+    agent_remove_msg, agent_stop, WorkAgentState,
 };
 use crate::{AgentShellState, BgExecState, BgJobStatus, BgJobSummary, ChatMessage, UndoState};
 use lb_http::{BoxBody, full_body};
@@ -527,16 +527,23 @@ async fn dispatch(
             Ok(serde_json::Value::Null)
         }
         "work_agent_queue" => {
-            let turn = st.agent.get_turn(&s("turnId")?).ok_or("unknown turn")?;
+            let tid = s("turnId")?;
+            let turn = st.agent.get_turn(&tid).ok_or("unknown turn")?;
             let message: ChatMessage =
                 serde_json::from_value(args.get("message").cloned().unwrap_or_default())
                     .map_err(|e| format!("bad message: {e}"))?;
-            agent_queue_msg(&turn, s("id")?, message)?;
+            // `from`: the sending session ({id, title}) when a window queues
+            // on another session's behalf; absent for the user's own prompts
+            let from = args.get("from").filter(|v| v.is_object()).cloned();
+            turns::queue_into(&st, &tid, &turn, s("id")?, message, from)?;
             Ok(serde_json::Value::Null)
         }
         "work_agent_remove" => {
-            let turn = st.agent.get_turn(&s("turnId")?).ok_or("unknown turn")?;
-            agent_remove_msg(&turn, &s("id")?)?;
+            let tid = s("turnId")?;
+            let turn = st.agent.get_turn(&tid).ok_or("unknown turn")?;
+            let id = s("id")?;
+            agent_remove_msg(&turn, &id)?;
+            turns::notify_unqueued(&st, &tid, vec![id]);
             Ok(serde_json::Value::Null)
         }
         "work_agent_answer" => {
