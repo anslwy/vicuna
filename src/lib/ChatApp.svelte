@@ -50,10 +50,12 @@
   import { createTurnReplyRoute } from "$lib/turnReply";
   import { stopReconcileAction, STOP_RECONCILE_DELAYS_MS } from "$lib/stopReconcile";
   import { isPluginEngine, pluginHarnessName, pluginEngineIcon } from "$lib/pluginHarness";
-  import { sessionPick, missingHarnessReason, handoffAt, labelHarness, workspaceHandoffLabels, latestSummaryIndex, canClearContext, isAssistantReply, undoMessageRange } from "$lib/sessionEngine";
+  import { sessionPick, missingHarnessReason, handoffAt, labelHarness, workspaceHandoffLabels, latestSummaryIndex, canClearContext, isAssistantReply, undoMessageRange, latestContextStartIndex } from "$lib/sessionEngine";
+  import { workContextTokens, workWindowSource, harnessSpent } from "$lib/ctxUsage";
   import { followUpSendsNow, parseSendNow, runningPlaceholder, queuedHint, queuedFromLabel, mergeQueued, type QueuedFrom } from "$lib/followUp";
   import { promptHistoryStepDir, historyCaretPos } from "$lib/promptHistory";
-  import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
+  import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, liveWorkTurnsOrNull, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
+  import { workTurnReconcileAction } from "$lib/workReconcile";
   import Tooltip from "$lib/Tooltip.svelte";
   import GitPanel from "$lib/GitPanel.svelte";
   import { baseEngineId, changesCliAccount, type WorkAccountInfo } from "$lib/workGate";
@@ -414,6 +416,9 @@
    *  turn's closure (the stop reconciliation below uses it when the
    *  backend's `done` never arrived) */
   const workForceSettle = new Map<string, () => void>();
+  /** per session: live Work turn feed controls (close its BridgeChannel, or
+   *  reconcile/resync against `work_agent_live` after sleep/reconnect) */
+  const workTurnFeeds = new Map<string, { close(): void; reconcile(liveTurnId: string | undefined, opts?: { resyncIfLive?: boolean }): void }>();
   // ---- MCP servers (Work mode only) ----
   // Configs live in ~/vicuna/config/vicuna.json (opencode.json shape); the
   // file stores shared definitions and defaults. Work sessions store their
@@ -1391,12 +1396,19 @@
     }
   }
 
+  let lastScheduleTickAt = Date.now();
   function scheduleTick() {
+    const now = Date.now();
+    // A large wall-clock jump between 5 s ticks means the machine slept:
+    // resync live turns in case events were drained into a dead socket or a
+    // reader queue was reaped while asleep.
+    const woke = now - lastScheduleTickAt > 20_000;
+    lastScheduleTickAt = now;
     if (!ready) return;
     if (serverPersist) {
       // the server sends scheduled messages and may start turns on its own
       // (follow-ups, worker reports, wake-ups): follow them and its list
-      void reattachLiveWorkTurns();
+      void reattachLiveWorkTurns({ resync: woke });
       void refreshServerSchedule();
       return;
     }
@@ -1608,6 +1620,8 @@
       workTurnIds.delete(id);
     }
     workTurnSeqByChat.delete(id);
+    workTurnFeeds.get(id)?.close();
+    workTurnFeeds.delete(id);
     aborters.get(id)?.abort();
     aborters.delete(id);
     serverChatFeeds.get(id)?.close();
@@ -4960,12 +4974,52 @@
   const workCtx = $derived.by(() => {
     const c = activeChat;
     if (composerMode !== "work") return null;
-    // Harness model picks don't report their context limit. A new session
-    // has no history to count, and the Chat model's window doesn't apply.
-    if (!c?.messages.length) return { used: 0, frac: null, model: workModel };
-    const used = estimateWorkTokens(compactedHistory(c.messages));
-    const win = ctxWindow > 0 ? ctxWindow : 32768;
-    return { used, frac: Math.min(1, used / win) };
+    // A new session has no history to count yet.
+    if (!c?.messages.length) {
+      return workCtxWindow ? { used: 0, frac: 0 } : { used: 0, frac: null, model: workCtxModel };
+    }
+    // After a harness/workspace handoff the new session only got the capped
+    // history preamble, so count that instead of the full transcript.
+    let handoff = -1;
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      if (handoffAt(c.messages, i)) { handoff = i; break; }
+    }
+    const used = workContextTokens(c.messages.map(toHistory), latestContextStartIndex(c.messages), handoff, estimateWorkTokens);
+    // unknown window (harness doesn't say, model not in the table): no fake %
+    if (!workCtxWindow) return { used, frac: null, model: workCtxModel };
+    return { used, frac: Math.min(1, used / workCtxWindow) };
+  });
+
+  /** The Work model the ring measures against: the harness the session is
+   *  picked to run on now (so a switch shows right away), else the newest
+   *  reply's model. Not the Chat-mode `selectedModel`. */
+  const workCtxModel = $derived.by(() => {
+    const c = activeChat;
+    if (composerMode !== "work") return null;
+    if (workEngineInfo && composerMode === "work") return workReplyModel(null, workModel, engineId(workEngineInfo));
+    const msgs = c?.messages ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role === "assistant" && m.model?.trim()) return m.model;
+    }
+    return null;
+  });
+  let workCtxWindow = $state<number | null>(null);
+  let workCtxSeq = 0;
+  $effect(() => {
+    if (!ready) return;
+    const src = workWindowSource(workCtxModel);
+    const models = openrouter.openrouterModels;
+    const seq = ++workCtxSeq;
+    if (!src) { workCtxWindow = null; return; }
+    if (src.kind === "known") { workCtxWindow = src.tokens; return; }
+    if (src.kind === "openrouter") {
+      workCtxWindow = findOpenRouterModel(models, `openrouter:${src.id}`)?.contextLength || null;
+      return;
+    }
+    void modelContextLength(src.model).catch(() => null).then((len) => {
+      if (seq === workCtxSeq) workCtxWindow = len || null;
+    });
   });
 
   /** total OpenRouter spend for the open Work session: sum of per-message
@@ -4974,11 +5028,9 @@
   const workSpent = $derived.by(() => {
     const c = activeChat;
     if (!c || (c.mode ?? "chat") !== "work") return 0;
-    let total = 0;
-    for (const m of c.messages) {
-      if (typeof m.genCost === "number" && Number.isFinite(m.genCost)) total += m.genCost;
-    }
-    return total;
+    // only the harness it runs on now: costs from before a harness switch
+    // belong to the previous session
+    return harnessSpent(c.messages, labelHarness);
   });
 
   /** keep the composer backdrop scrolled with the textarea */
@@ -5988,13 +6040,23 @@
    *  the turn ran on unseen, its output was never saved, and the next send
    *  started a second engine process on the same session. */
   let reattaching = false;
-  async function reattachLiveWorkTurns() {
+  let pendingResync = false;
+  async function reattachLiveWorkTurns(opts?: { resync?: boolean }) {
     if (serverPersist) {
-      // one pass at a time (the 5 s tick also calls this)
-      if (reattaching) return;
+      // one pass at a time (the 5 s tick and wake/gap hooks all call this);
+      // if a resync arrives mid-pass, run one more pass with resync once done
+      if (reattaching) {
+        if (opts?.resync) pendingResync = true;
+        return;
+      }
       reattaching = true;
+      let resync = Boolean(opts?.resync);
       try {
-        await reattachRecordedTurns();
+        do {
+          pendingResync = false;
+          await reattachRecordedTurns({ resync });
+          resync = pendingResync;
+        } while (resync);
       } finally {
         reattaching = false;
       }
@@ -6022,12 +6084,24 @@
    *  the snapshot already holds every event up to now, so nothing doubles).
    *  Sessions the server created on its own (a scheduled send into a new
    *  session) are fetched first. */
-  async function reattachRecordedTurns() {
+  async function reattachRecordedTurns(opts?: { resync?: boolean }) {
     // which turns are live comes first and is cheap: those sessions show as
     // running right away, before the list refresh and the attach
-    const livePromise = liveWorkTurns();
+    const livePromise = liveWorkTurnsOrNull();
     const chatTurns = serverChatTurns ? reattachServerChatTurns() : Promise.resolve();
     const live = await livePromise;
+    if (!live) {
+      // server/network temporarily unreachable: never reconcile against an
+      // empty fallback or we would falsely settle still-running turns
+      await chatTurns;
+      return;
+    }
+    // Reconcile tracked Work turns against what the server reports live.
+    // Settles turns whose `done` event was lost during laptop sleep, and
+    // resyncs still-live turns whose channel hit a transport gap/reap.
+    for (const [id, feed] of workTurnFeeds) {
+      feed.reconcile(live[id]?.turnId, { resyncIfLive: opts?.resync });
+    }
     liveHintIds = Object.keys(live).filter((id) => !workRunningIds.includes(id));
     try {
       await serverSavesIdle();
@@ -6360,7 +6434,70 @@
       });
     };
 
+    let settling = false;
+    let closeChannel: (() => void) | null = null;
+    function stopChannel() {
+      closeChannel?.();
+      closeChannel = null;
+    }
+    let currentAgentTurnId: string | undefined = opts.attach?.turnId;
+    let missing = false;
+    let resyncing = false;
+
+    const onChannelGap = () => {
+      if (serverPersist && isCurrentTurn() && !settling) {
+        void reattachLiveWorkTurns({ resync: true });
+      }
+    };
+
+    async function resync() {
+      if (!serverPersist || !isCurrentTurn() || settling || resyncing) return;
+      resyncing = true;
+      try {
+        const snap = await attachWorkAgentSnapshot(chat.id);
+        if (!isCurrentTurn() || settling) return;
+        if (!snap) {
+          // Turn is no longer live on the server: settle and adopt its final transcript.
+          void settle(false);
+          return;
+        }
+        if (currentAgentTurnId && snap.turnId !== currentAgentTurnId) {
+          void settle(false);
+          return;
+        }
+        if (!snap.snapshot) return;
+        stopChannel();
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        pendingTok = "";
+        pendingTh = "";
+        clearStall();
+        dropStallHint();
+        curIndex = snap.snapshot.index;
+        pendingHead = snap.snapshot.pendingHead;
+        pendingAskRecords = [...(snap.snapshot.pendingAskRecords ?? [])];
+        for (const row of snap.snapshot.pendingQueue ?? []) queuedMsgs = mergeQueued(queuedMsgs, chat.id, row);
+        const msgs = normalizeServerChat({ id: chat.id, messages: snap.snapshot.messages }).messages;
+        withPreservedScroll(chat.id, () => {
+          const c = live();
+          if (c) {
+            c.messages = msgs;
+            chats = [...chats];
+          }
+        });
+        closeChannel = attachWorkAgentTurn(snap.channel, (ev) => handleEvent(ev), { onGap: onChannelGap });
+        if (snap.snapshot.pendingAsk && !pendingAsks[chat.id]) handleEvent(snap.snapshot.pendingAsk);
+      } finally {
+        resyncing = false;
+      }
+    }
+
     async function settle(stopped: boolean) {
+      if (settling) return;
+      settling = true;
+      stopChannel();
       if (flushTimer) {
         clearTimeout(flushTimer);
         flushTimer = null;
@@ -6431,6 +6568,7 @@
         workTurnSeqByChat.delete(chat.id);
         workTurnIds.delete(chat.id);
         workForceSettle.delete(chat.id);
+        workTurnFeeds.delete(chat.id);
         reportToLead(chat.id, userStopped);
         const wakeServers = pendingMcpWakes.get(chat.id);
         pendingMcpWakes.delete(chat.id);
@@ -6448,6 +6586,35 @@
     // handleEvent's isCurrentTurn guard, so it can't settle twice)
     workForceSettle.set(chat.id, () => {
       if (isCurrentTurn()) void settle(true);
+    });
+    workTurnFeeds.set(chat.id, {
+      close() {
+        stopChannel();
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        clearStall();
+      },
+      reconcile(liveTurnId, recOpts) {
+        if (!isCurrentTurn() || settling) return;
+        const action = workTurnReconcileAction({
+          currentTurnId: currentAgentTurnId,
+          liveTurnId,
+          previouslyMissing: missing,
+          resyncIfLive: recOpts?.resyncIfLive
+        });
+        if (action === "keep") {
+          missing = false;
+        } else if (action === "grace") {
+          missing = true;
+        } else if (action === "resync") {
+          missing = false;
+          void resync();
+        } else if (action === "settle") {
+          void settle(false);
+        }
+      }
     });
 
     function handleEvent(ev: WorkAgentEvent) {
@@ -6782,7 +6949,7 @@
         for (const row of snap.pendingQueue ?? []) queuedMsgs = mergeQueued(queuedMsgs, chat.id, row);
       }
       replyRoute.bind(opts.attach.turnId);
-      attachWorkAgentTurn(opts.attach.channel, (ev) => handleEvent(ev));
+      closeChannel = attachWorkAgentTurn(opts.attach.channel, (ev) => handleEvent(ev), { onGap: onChannelGap });
       workTurnIds.set(chat.id, opts.attach.turnId);
       // the agent was already waiting on an ask card when this window came
       if (snap?.pendingAsk) handleEvent(snap.pendingAsk);
@@ -6817,7 +6984,9 @@
         workspace,
         messages: native,
         sessionId: chat.id,
-        onEvent: (ev) => handleEvent(ev)
+        onEvent: (ev) => handleEvent(ev),
+        onChannel: (close) => { closeChannel = close; },
+        onGap: onChannelGap
       });
     } catch (e: any) {
       replyRoute.bind(null);
@@ -6848,11 +7017,13 @@
       return;
     }
     replyRoute.bind(agentTurn);
+    currentAgentTurnId = agentTurn;
     if (isCurrentTurn()) {
       workTurnIds.set(chat.id, agentTurn);
     } else {
       // the session went away (deleted/stopped) while the turn was starting:
       // stop the orphan so it doesn't run detached with no UI
+      stopChannel();
       void stopWorkAgentTurn(agentTurn).catch(() => {});
     }
   }
@@ -7105,13 +7276,25 @@
     usage.hydrateUsageStore();
     const usagePollTimer = setInterval(() => void usage.pollUsageBackground(), USAGE_POLL_INTERVAL_MS);
     const usageTickTimer = setInterval(() => { usage.usageNow = Date.now(); }, 30_000);
+    let hiddenAt: number | null = null;
     const onUsageVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
       if (document.visibilityState === "visible") {
+        const wasHiddenMs = hiddenAt !== null ? Date.now() - hiddenAt : 0;
+        hiddenAt = null;
         usage.usageNow = Date.now();
         void usage.pollUsageBackground();
+        if (ready && serverPersist) void reattachLiveWorkTurns({ resync: wasHiddenMs > 15_000 });
       }
     };
+    const onOnline = () => {
+      if (ready && serverPersist) void reattachLiveWorkTurns({ resync: true });
+    };
     document.addEventListener("visibilitychange", onUsageVisibility);
+    window.addEventListener("online", onOnline);
     window.addEventListener("keydown", onScheduleEscape, true);
     // tray Quit / Cmd+Q with scheduled messages pending: the backend shows
     // the window and asks here instead of quitting
@@ -7199,6 +7382,7 @@
       clearInterval(usagePollTimer);
       clearInterval(usageTickTimer);
       document.removeEventListener("visibilitychange", onUsageVisibility);
+      window.removeEventListener("online", onOnline);
       window.removeEventListener("keydown", onScheduleEscape, true);
       if (updateCheckTimer) clearTimeout(updateCheckTimer);
     };
@@ -7210,6 +7394,8 @@
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
     for (const c of aborters.values()) c.abort();
     for (const feed of serverChatFeeds.values()) feed.close();
+    for (const feed of workTurnFeeds.values()) feed.close();
+    workTurnFeeds.clear();
   });
 
   /** Server mode with a recording server: wire the store's save hooks and

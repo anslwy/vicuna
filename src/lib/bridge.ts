@@ -329,8 +329,15 @@ async function pollOnce(id: string, signal: AbortSignal): Promise<any> {
 export class BridgeChannel {
   readonly id: string;
   onmessage: ((ev: any) => void) | null = null;
+  /** Fired when the server reports this reader queue no longer exists (ended
+   *  or reaped while the laptop slept). The channel stops itself first. */
+  onGone: (() => void) | null = null;
+  /** Fired when a poll succeeds after a transport error or a long clock jump
+   *  (e.g. laptop lid sleep), meaning events may have been lost in transit. */
+  onGap: (() => void) | null = null;
   private stopped = false;
   private failures = 0;
+  private hadFailure = false;
   private inFlight = false;
   private abortCtrl: AbortController | null = null;
   /** consecutive transport failures (no answer); any answer resets it */
@@ -375,19 +382,30 @@ export class BridgeChannel {
     try {
       const j = await pollOnce(this.id, ctrl.signal);
       if (this.stopped) return true;
+      const slept = Date.now() - startedAt > POLL_WAIT_MS + 15_000;
+      const gap = this.hadFailure || slept;
       this.failures = 0;
+      this.hadFailure = false;
       this.transportStreak = 0;
       reportTransportOk(startedAt);
+      if (j?.gone === true) {
+        this.stop();
+        this.onGone?.();
+        return true;
+      }
       for (const ev of j?.events ?? []) {
+        if (this.stopped) break;
         try {
           this.onmessage?.(ev);
         } catch (e) {
           console.error("bridge event handler failed:", e);
         }
       }
+      if (gap && !this.stopped) this.onGap?.();
       return true;
     } catch (e) {
       if (this.stopped) return true;
+      this.hadFailure = true;
       // our own stop() aborts cleanly (handled above); the rest is either
       // no answer (transport) or an answered HTTP/auth/JSON error
       const transport = isTransportError(e);

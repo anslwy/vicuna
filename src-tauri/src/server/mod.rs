@@ -1353,6 +1353,15 @@ async fn handle_inner(st: Arc<BridgeState>, req: hyper::Request<hyper::body::Inc
     }
     if *req.method() == Method::GET && path.starts_with("/poll/") {
         let id = path.trim_start_matches("/poll/").to_string();
+        // A reader queue (`<ch>~rN`) is inserted by `open_reader` before its
+        // id is handed out, and removed only when the turn ended or the
+        // reaper evicted it (e.g. laptop slept >90s). Tell the client right
+        // away instead of long-polling an empty queue forever.
+        if id.contains(READER_SEP)
+            && !st.events.lock().map(|m| m.contains_key(&id)).unwrap_or(false)
+        {
+            return json_resp(200, r#"{"events":[],"gone":true}"#);
+        }
         // `?wait=<ms>` long-polls (remote clients): hold the request until
         // events arrive or the wait runs out, so terminal echo and turn
         // tokens arrive at once instead of on the next poll tick.
@@ -2125,6 +2134,20 @@ mod web_route_tests {
         let r = c.post(format!("{base}/invoke")).bearer_auth("t0k").body(r#"{"cmd":"api_actions"}"#).send().await.unwrap();
         assert_eq!(r.status(), 200);
         assert!(r.text().await.unwrap().contains("\"ok\":true"));
+        // Polling a reaped/missing reader queue returns immediately with gone:true
+        // instead of blocking for the full long-poll wait.
+        let started = std::time::Instant::now();
+        let r = c
+            .get(format!("{base}/poll/ch1~r99?wait=15000"))
+            .bearer_auth("t0k")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let body: serde_json::Value = r.json().await.unwrap();
+        assert_eq!(body["gone"], true);
+        assert_eq!(body["events"], serde_json::json!([]));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "missing reader poll must not wait");
         task.abort();
     }
 }
