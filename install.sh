@@ -131,12 +131,17 @@ install_linux() {
       fi
       # The package installs the desktop app as /usr/bin/vicuna (fixed by
       # the package name). A bare `vicuna` may resolve to the Vicuna CLI
-      # (~/.local/bin usually comes first on PATH).
+      # (~/.local/bin usually comes first on PATH). Newer packages
+      # give the menu entry an absolute Exec; older ones run `vicuna`
+      # through PATH, so their menu entry can start the CLI instead.
+      # (VICUNA_DEB_DESKTOP_FILE only exists for tests.)
       echo "Installed Vicuna (.deb) as /usr/bin/vicuna."
       resolved="$(command -v vicuna 2>/dev/null || true)"
-      if [ -n "$resolved" ] && [ "$resolved" != "/usr/bin/vicuna" ]; then
+      desktop_file="${VICUNA_DEB_DESKTOP_FILE:-/usr/share/applications/Vicuna.desktop}"
+      if [ -n "$resolved" ] && [ "$resolved" != "/usr/bin/vicuna" ] \
+        && grep -qx 'Exec=vicuna' "$desktop_file" 2>/dev/null; then
         echo "Note: 'vicuna' on your PATH is $resolved (the Vicuna CLI), which shadows the desktop app."
-        echo "      The app menu entry runs 'vicuna' through PATH, so it can start the CLI instead."
+        echo "      This package's app menu entry runs 'vicuna' through PATH, so it can start the CLI instead."
         echo "Launch it with: /usr/bin/vicuna"
       else
         echo "Launch it from your app menu (Vicuna) or with: /usr/bin/vicuna"

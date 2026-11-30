@@ -1,0 +1,10 @@
+[Desktop Entry]
+Categories=
+Comment=Vicuna — lightweight desktop app for coding agents
+Exec=/usr/bin/vicuna
+StartupWMClass=vicuna
+Icon=vicuna
+Name=Vicuna
+Terminal=false
+Type=Application
+MimeType=x-scheme-handler/vicuna
