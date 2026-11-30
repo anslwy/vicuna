@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 use std::time::Duration;
 
 // Terminal-PATH helpers shared by the shell, terminals and the Work engines.
@@ -42,8 +43,7 @@ pub(crate) fn default_unix_shell() -> String {
 
 /// PATH as the user's terminal sees it: probe `$SHELL -l` (profiles
 /// sourced). Best-effort with a short timeout — a slow/broken profile must
-/// never hang Settings. Windows doesn't need this (the registry check in
-/// `cli_on_path_in` covers it).
+/// never hang a caller. Unix only: Windows apps inherit the user PATH.
 #[cfg(not(windows))]
 pub(crate) async fn cli_shell_path_dirs() -> Vec<std::path::PathBuf> {
     let shell = default_unix_shell();

@@ -1,6 +1,5 @@
-// vicuna:// deep-link helpers (desktop only). `vicuna://open?path=…` links
-// (workspace links) still open a folder in the app; the `vicuna` terminal
-// command no longer produces them — it is the headless server CLI.
+// vicuna:// workspace-link helpers (desktop only): a `vicuna://open?path=…`
+// link opens that folder as a Work session in the app.
 
 import { isTauriRuntime } from "./ollama";
 
@@ -9,7 +8,7 @@ async function invokeCmd<T>(cmd: string, args: Record<string, any>): Promise<T> 
   return await invoke<T>(cmd, args);
 }
 
-/** Parse a `vicuna://open?path=…` deep link: percent-decoded absolute path,
+/** Parse a `vicuna://open?path=…` workspace link: percent-decoded absolute path,
  *  or null when the URL is not an open-path link (or is malformed). Pure —
  *  safe to unit-test without Tauri. */
 export function extractOpenPath(urls: string[] | null): string | null {
@@ -28,7 +27,7 @@ export function extractOpenPath(urls: string[] | null): string | null {
   return null;
 }
 
-/** Bring the main window forward (best-effort, desktop only). CLI links can
+/** Bring the main window forward (best-effort, desktop only). Workspace links can
  *  arrive while the window hides in the tray. */
 export async function focusAppWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
