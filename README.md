@@ -130,7 +130,7 @@ Ollama is optional: only Chat mode with local models needs it (see [Prerequisite
 
 ### Headless server (`vicuna` CLI)
 
-Run Vicuna on a workstation, home server, or VPS and connect from the desktop app or any browser (Linux and macOS, no `sudo` required):
+Run Vicuna on a workstation, home server, or VPS and connect from the desktop app or any browser (Linux and macOS, no `sudo` required). The CLI is optional and only for the server; the desktop app needs no terminal command.
 
 ```sh
 curl -fsSL https://github.com/anslwy/vicuna/releases/latest/download/install-cli.sh | sh
@@ -152,7 +152,6 @@ vicuna token                            # print the server auth token
 vicuna web [serve options] [--no-open]  # open the web UI in your browser, starting the server if needed
 vicuna upgrade [--dev] [--check] [--force] [--no-restart] [--dry-run]
                                         # checksum-verified atomic upgrade + live DB backup
-vicuna open [path] / vicuna [path]      # open a folder in the desktop app
 ```
 
 `vicuna serve` serves the web UI bundled into the binary on the same port as the backend (default `127.0.0.1:7421`, chats in `~/vicuna/server/vicuna.db` unless `--db`; `--web-dir` serves another `build/`). Its banner prints the `Server:` URL and `Token:` for the desktop app plus a `Browser:` URL (`http://127.0.0.1:7421/#token=…`); with `--tailscale` it also prints the tailnet app URL and its browser URL. `vicuna web` is the shortcut: with no options it opens the browser on a `vicuna serve` that is already running on the default port, otherwise it starts the server with the given options and opens it (`--no-open` just prints the URL, e.g. over SSH). The API always requires the server token, even on loopback: the browser receives it in the URL fragment, which is never sent to the server, and Vicuna moves it into the tab's sessionStorage and removes it from the address bar. To open another tab, add `#token=$(vicuna token)` to the address. A non-loopback `--bind` works but is plain HTTP; prefer `--tailscale`.

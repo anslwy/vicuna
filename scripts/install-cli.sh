@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the `vicuna` CLI (headless server + `vicuna open`) from a GitHub release.
+# Install the `vicuna` CLI (the optional headless server) from a GitHub release.
 #
 #   curl -fsSL https://github.com/anslwy/vicuna/releases/latest/download/install-cli.sh | sh
 #   vicuna serve --tailscale
@@ -72,7 +72,7 @@ if [ -e "$dest" ] && [ "${VICUNA_FORCE:-}" != "1" ]; then
     die "$dest is an AppImage (older Vicuna desktop installs used this name), so it was left alone. The desktop app now installs as vicuna-desktop (rerun install.sh). If $dest is that old desktop app, move it aside yourself (mv \"$dest\" \"$dest.old\") and run this again, or set VICUNA_INSTALL_DIR."
   fi
   if grep -q "Installed by Vicuna" "$dest" 2>/dev/null; then
-    say "Replacing the old Vicuna launcher at $dest (vicuna open does its job now)."
+    say "Replacing the old Vicuna launcher at $dest (the desktop app no longer installs one; this CLI is the headless server)."
   elif "$dest" --version 2>/dev/null | grep -q '^vicuna '; then
     :
   elif "$dest" --version 2>&1 | grep -q 'GLIBC_' && LC_ALL=C tr -cd ' -~\n' < "$dest" 2>/dev/null | grep -q 'vicuna-cli/'; then

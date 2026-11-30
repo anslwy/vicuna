@@ -124,7 +124,7 @@
   import { CONTINUE_MODES, buildRawContinuePrompt, isRunawayRepetition, normalizeContinueMode, normalizePromptStyle, promptStyleForFamily, stripRunawayTail, useRawContinue, type ContinueMode, type PromptStyle } from "$lib/continue";
   import { listMcpServers, saveMcpDefaults, resolveMcpEnabled, isMcpEnabled, toggleMcpEnabled, isFixedMcp, saveMcpServer, deleteMcpServer, connectServer as connectMcpBackend, disconnectServer as disconnectMcpBackend, listServerTools as listMcpServerTools, describeServer as describeMcpServer, validateServer as validateMcpServer, parseStringMap as parseMcpStringMap, sanitizeToolName, signInServer as signInMcpBackend, signOutServer as signOutMcpBackend, loginPresent as loginPresentBackend, isAuthError, type McpEnabledMap, type McpServerConfig, type McpTool } from "$lib/mcp";
   import { BUILT_IN_MCPS, builtinToConfig, type BuiltinMcp } from "$lib/mcp-builtins";
-  import { cliStatus, cliInstall, cliUninstall, focusAppWindow, extractOpenPath, type CliStatus } from "$lib/cli";
+  import { focusAppWindow, extractOpenPath } from "$lib/cli";
   import { LB_URL, isBrowserMcpId, browserStatus, browserStart, browserRestart, browserTakeover, browserEnsureEngine, formatDownloadProgress, type BrowserStatus, type EngineDownloadProgress } from "$lib/browser";
   import { browserPollAction, browserPollRevived, browserButtonAction } from "$lib/browserPoll";
   import { ALL_FILTER, NO_WORKSPACE_FILTER, NO_WORKSPACE_SENTINEL, isNoWorkspacePath, compactWorkspaceLabel, fullWorkspacePath, resolveDraftWorkspace, folderOptions, resolveSessionFilter, filterChats, groupByDate, workspaceOfFolderKey, workspaceFilterKey, folderOptionKey, visibleChats, isPinnedRow, showWorkspaceBadge } from "$lib/sidebar";
@@ -146,7 +146,7 @@
   import type { FitAddon as XFitAddon } from "@xterm/addon-fit";
   import { findMentions, renderMentions, renderUserMessage } from "$lib/mentions";
   import { type StreamSel, textOffsetIn, nodeForOffset, copyText, copyTermSelection, CODE_CHECK_SVG, hasDroppedFiles, prefillAsk, revealCard, imageFileToDataUrl, pastedImageFiles, openExternal, openTokenPage, withBrowserTimeout, BROWSER_START_TIMEOUT_MS, BROWSER_START_TIMEOUT_MESSAGE, isMac, isWindows, validateWorkspace, canonicalWorkspace, ensureScratchWorkspace, clampExplorerWidth, EXPLORER_MIN_W, EXPLORER_DEFAULT_W } from "$lib/chatDom";
-  import { type PendingAsk, type LaterAsk, type ModelChoice, type RemoteHit, type SearchItem, type ChatTurnEvent, type ChatTurnOperation, BROWSE_CATS, SUGGESTIONS, WORK_SUGGESTIONS, SHOW_ARCHIVED_KEY, USAGE_CACHE_KEY, CLI_INSTALL_CMD, SERVER_SETUP_CMD, WARM_RECENT_COUNT, resolveAppUpdateReleaseNotes, openRouterUsageText, newMcpEnabled, scheduleTz } from "$lib/chatAppData";
+  import { type PendingAsk, type LaterAsk, type ModelChoice, type RemoteHit, type SearchItem, type ChatTurnEvent, type ChatTurnOperation, BROWSE_CATS, SUGGESTIONS, WORK_SUGGESTIONS, SHOW_ARCHIVED_KEY, USAGE_CACHE_KEY, SERVER_SETUP_CMD, WARM_RECENT_COUNT, resolveAppUpdateReleaseNotes, openRouterUsageText, newMcpEnabled, scheduleTz } from "$lib/chatAppData";
   import { createMcpState } from "$lib/mcpState.svelte";
   import { createBrowserState } from "$lib/browserState.svelte";
   import { createAppUpdateState } from "$lib/appUpdateState.svelte";
@@ -1660,24 +1660,8 @@
   let settingsOpen = $state(false);
   let settingsTab = $state<"general" | "work" | "models" | "openrouter" | "chat">("general");
   let pluginsOpen = $state(false);
-  let cliCopied = $state(false);
-  async function copyCliInstall() {
-    try {
-      await navigator.clipboard.writeText(CLI_INSTALL_CMD);
-      cliCopied = true;
-      setTimeout(() => (cliCopied = false), 1500);
-    } catch {
-      /* clipboard unavailable */
-    }
-  }
-  /** Vicuna CLI launcher status (desktop only, loaded when Settings opens) */
-  let cliState = $state<CliStatus | null>(null);
   /** Desktop system tray icon preference (default off, loaded when Settings opens) */
   let trayEnabled = $state(false);
-  let cliOp = $state<null | "load" | "install" | "uninstall">(null);
-  let cliError = $state<string | null>(null);
-  /** last install/uninstall outcome line (e.g. where it landed, PATH note) */
-  let cliNote = $state<string | null>(null);
   /** In-app updates (Settings → App updates): current build age vs the
    *  rolling `latest` prerelease; Update downloads the platform installer
    *  to ~/Downloads and opens it. Works in Tauri and plain-browser-with-
@@ -2066,7 +2050,6 @@
     pluginsOpen = false;
     settingsTab = "general";
     settingsOpen = true;
-    void refreshCliStatus();
     void refreshTrayEnabled();
     void refreshBuildInfo();
     void refreshWorkEngine();
@@ -2162,50 +2145,6 @@
       updateError = typeof e === "string" ? e : (e?.message ?? String(e));
     } finally {
       updateOp = null;
-    }
-  }
-
-  /** (Re)read the `vicuna` launcher status; silent unless it fails. */
-  async function refreshCliStatus() {
-    if (!isTauriRuntime() || cliOp) return;
-    cliOp = "load";
-    cliError = null;
-    try {
-      cliState = await cliStatus();
-    } catch (e: any) {
-      cliError = typeof e === "string" ? e : (e?.message ?? String(e));
-    } finally {
-      cliOp = null;
-    }
-  }
-
-  async function installCliFlow() {
-    if (!isTauriRuntime() || cliOp) return;
-    cliOp = "install";
-    cliError = null;
-    try {
-      const res = await cliInstall();
-      cliState = await cliStatus();
-      cliNote = res.note || `Installed to ${res.location}.`;
-    } catch (e: any) {
-      cliError = typeof e === "string" ? e : (e?.message ?? String(e));
-    } finally {
-      cliOp = null;
-    }
-  }
-
-  async function uninstallCliFlow() {
-    if (!isTauriRuntime() || cliOp) return;
-    cliOp = "uninstall";
-    cliError = null;
-    try {
-      const removed = await cliUninstall();
-      cliState = await cliStatus();
-      cliNote = `Removed ${removed}.`;
-    } catch (e: any) {
-      cliError = typeof e === "string" ? e : (e?.message ?? String(e));
-    } finally {
-      cliOp = null;
     }
   }
 
@@ -9151,11 +9090,7 @@
     bind:notifyTurns
     bind:notifySound
     bind:notifySoundChoice
-    cliInstallCmd={CLI_INSTALL_CMD}
-    {cliCopied}
-    {cliState}
     {trayEnabled}
-    onCopyCliInstall={copyCliInstall}
     onToggleTray={toggleTrayEnabled}
     onQuitVicuna={quitVicuna}
     {workEngineInfo}

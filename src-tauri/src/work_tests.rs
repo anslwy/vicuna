@@ -651,44 +651,6 @@ mod work_tests {
         assert!(bg_kill(&state, "bg-999999").is_err());
     }
 
-    #[test]
-    fn cli_scripts_carry_marker_and_scheme() {
-        for script in [CLI_UNIX_SCRIPT, CLI_WINDOWS_SCRIPT] {
-            assert!(script.contains(CLI_MARKER), "installer must be recognizable");
-            assert!(script.contains("vicuna://open?path="), "must open the app via deep link");
-        }
-        // unix script defaults to the caller's directory when no arg is given
-        assert!(CLI_UNIX_SCRIPT.contains("${1:-$PWD}"));
-        assert!(CLI_WINDOWS_SCRIPT.contains("%CD%"));
-    }
-
-    #[test]
-    fn cli_write_scan_uninstall_roundtrip() {
-        let d = tmp_root("cli");
-        let dest = cli_write_launcher(&d).unwrap();
-        assert_eq!(dest.file_name().unwrap().to_str().unwrap(), cli_exe_name());
-        assert!(cli_is_managed(&dest));
-        // a foreign binary with the same name is never claimed or removed
-        let other = d.join("shadow");
-        std::fs::create_dir_all(&other).unwrap();
-        let foreign = other.join(cli_exe_name());
-        std::fs::write(&foreign, "echo not-vicuna\n").unwrap();
-        assert!(!cli_is_managed(&foreign));
-        std::fs::remove_file(&dest).unwrap();
-        assert!(!dest.exists());
-    }
-
-    #[test]
-    fn cli_scan_finds_path_entries_in_order() {
-        let a = tmp_root("cli-scan-a");
-        let b = tmp_root("cli-scan-b");
-        std::fs::write(a.join(cli_exe_name()), CLI_MARKER).unwrap();
-        std::fs::write(b.join(cli_exe_name()), CLI_MARKER).unwrap();
-        let dirs = vec![a.clone(), b.clone()];
-        assert_eq!(cli_scan_in(&dirs, cli_exe_name()).unwrap(), a.join(cli_exe_name()));
-        assert!(cli_scan_in(&dirs, "no-such-launcher").is_none());
-    }
-
     #[cfg(not(windows))]
     #[test]
     fn work_path_dirs_prioritize_login_path_and_keep_process_extras() {
@@ -700,40 +662,6 @@ mod work_tests {
             &[shared.clone(), app_only.clone()],
         );
         assert_eq!(dirs, vec![login_bin, shared, app_only]);
-    }
-
-    #[test]
-    fn cli_all_path_dirs_merges_without_dupes() {
-        let a = std::path::PathBuf::from("/usr/bin");
-        let b = std::path::PathBuf::from("/tmp/fake-home/.local/bin");
-        let merged = cli_all_path_dirs(&[a.clone(), b.clone()]);
-        // process PATH always contributes; shell extras append once each
-        assert!(merged.contains(&b));
-        assert_eq!(merged.iter().filter(|d| *d == &a).count(), 1);
-        assert_eq!(merged.iter().filter(|d| *d == &b).count(), 1);
-    }
-
-    /// The Finder-launch case: the app's own PATH is sparse system dirs, the
-    /// launcher lives in a home bin dir only the login shell sees — status
-    /// must still find it (no HOME/PATH env mutation: all explicit params).
-    #[tokio::test]
-    async fn cli_status_finds_launcher_outside_process_path() {
-        let home = tmp_root("cli-home");
-        let bindir = home.join(".local").join("bin");
-        let dest = cli_write_launcher(&bindir).unwrap();
-        // effective path as a Finder-launched app would see it: nothing of
-        // its own, only the login-shell dir (a bare slice — no process PATH,
-        // so the real environment can't leak into this test)
-        let all_dirs = vec![bindir.clone()];
-        let st = cli_status_inner(&all_dirs, &home).unwrap();
-        assert_eq!(st.found, Some(dest.to_string_lossy().to_string()));
-        assert!(st.managed);
-        assert!(st.on_path);
-        assert_eq!(st.install_dir, bindir.to_string_lossy().to_string());
-        // uninstall reaches it through the same effective path
-        let removed = cli_uninstall_inner(&all_dirs, &home).unwrap();
-        assert_eq!(removed, dest.to_string_lossy().to_string());
-        assert!(!dest.exists());
     }
 
     /// Login-shell probe is read-only and must see at least the system dirs.

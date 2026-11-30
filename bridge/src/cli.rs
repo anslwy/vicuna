@@ -1,5 +1,5 @@
 // `vicuna` CLI helpers: Tailscale exposure, the background service, and
-// `vicuna open` (the old desktop launcher's job: open a folder in the app).
+// `open_url` (used by `vicuna web`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -227,33 +227,7 @@ pub fn uninstall_service() -> Result<String, String> {
     }
 }
 
-// ---------------------------------------------------------------- open
-
-/// RFC 3986 unreserved stays, everything else (incl. `/`) is %-encoded — the
-/// app's `vicuna://open?path=` parser decodes it (extractOpenPath).
-pub fn percent_encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
-
-/// Open a folder in the Vicuna desktop app through its `vicuna://` link.
-pub fn open_in_app(path: Option<&str>) -> Result<String, String> {
-    let raw = path.map(PathBuf::from).unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?);
-    let abs = std::fs::canonicalize(&raw).map_err(|e| format!("{}: {e}", raw.display()))?;
-    if !abs.is_dir() {
-        return Err(format!("{} is not a folder", abs.display()));
-    }
-    let url = format!("vicuna://open?path={}", percent_encode(&abs.to_string_lossy()));
-    open_url(&url).map_err(|e| format!("could not open the Vicuna app ({e}). Is it installed?"))?;
-    Ok(abs.display().to_string())
-}
+// ---------------------------------------------------------------- open url
 
 /// Hand a URL to the OS (default browser / registered app).
 pub fn open_url(url: &str) -> Result<(), String> {
@@ -323,11 +297,5 @@ mod tests {
         let plist = launchd_plist(Path::new("/Users/me/bin/vicuna"), &["--tailscale".into()], Path::new("/tmp/v&.log"));
         assert!(plist.contains("<string>serve</string>") && plist.contains("<string>--tailscale</string>"));
         assert!(plist.contains("/tmp/v&amp;.log"));
-    }
-
-    #[test]
-    fn open_links_encode_every_separator() {
-        assert_eq!(percent_encode("/Users/me/My Repo"), "%2FUsers%2Fme%2FMy%20Repo");
-        assert_eq!(percent_encode("a-b_c.d~e"), "a-b_c.d~e");
     }
 }
