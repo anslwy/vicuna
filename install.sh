@@ -129,23 +129,17 @@ install_linux() {
       else
         sudo dpkg -i "$deb_path"
       fi
-      # Read the launcher path from the package itself (v0.1.4 ships
-      # usr/bin/vicuna) rather than assuming it.
-      deb_bin=""
-      if command -v dpkg-deb >/dev/null 2>&1; then
-        deb_bin="$(dpkg-deb -c "$deb_path" 2>/dev/null | awk '$1 ~ /^-/ {print $NF}' | sed 's|^\./||' | grep -E '^usr/bin/[^/]+$' | head -n 1 | sed 's|^|/|' || true)"
-      fi
-      if [ -n "$deb_bin" ]; then
-        echo "Installed Vicuna (.deb) as $deb_bin."
-        # `vicuna` on PATH may be the headless CLI (~/.local/bin usually
-        # comes first), so name the desktop app by its full path.
-        resolved="$(command -v "$(basename "$deb_bin")" 2>/dev/null || true)"
-        if [ -n "$resolved" ] && [ "$resolved" != "$deb_bin" ]; then
-          echo "Note: '$(basename "$deb_bin")' on your PATH is $resolved, not the desktop app."
-        fi
-        echo "Launch it from your app menu (Vicuna) or with: $deb_bin"
+      # The package installs the desktop app as /usr/bin/vicuna (fixed by
+      # the package name). A bare `vicuna` may resolve to the Vicuna CLI
+      # (~/.local/bin usually comes first on PATH).
+      echo "Installed Vicuna (.deb) as /usr/bin/vicuna."
+      resolved="$(command -v vicuna 2>/dev/null || true)"
+      if [ -n "$resolved" ] && [ "$resolved" != "/usr/bin/vicuna" ]; then
+        echo "Note: 'vicuna' on your PATH is $resolved (the Vicuna CLI), which shadows the desktop app."
+        echo "      The app menu entry runs 'vicuna' through PATH, so it can start the CLI instead."
+        echo "Launch it with: /usr/bin/vicuna"
       else
-        echo "Installed Vicuna (.deb). Launch it from your app menu (Vicuna)."
+        echo "Launch it from your app menu (Vicuna) or with: /usr/bin/vicuna"
       fi
       ;;
     appimage)
