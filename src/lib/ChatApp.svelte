@@ -194,6 +194,13 @@
     flashNotice("Sessions are still loading. Try again in a moment.");
     return true;
   }
+  /** a send while the backend is unreachable would hang on its save + start
+   *  requests (up to 120 s each) with no turn id, so Stop couldn't end it */
+  function blockedWhileOffline(): boolean {
+    if (!conn.lost) return false;
+    flashNotice("Can't send while the connection is lost. Your message is kept; send it once it reconnects.");
+    return true;
+  }
   const initialPrefs = typeof window !== "undefined" ? readStartupPrefs() : { theme: "light" as const, accent: "orange", fontSize: 14.5, sidebarOpen: true, stopWords: [...DEFAULT_STOP_WORDS], ollamaBase: "", zoom: 1, defaultWorkspace: "", thinkLevel: "auto", continueMode: "raw" as const, openrouterApiKey: "", openrouterAdded: [] as string[], sessionFilter: "all" };
   // the chat/Work transports read the key from the openrouter module
   setOpenRouterApiKey(initialPrefs.openrouterApiKey ?? "");
@@ -4269,7 +4276,7 @@
   }
 
   async function send() {
-    if (blockedWhileLoading()) return;
+    if (blockedWhileLoading() || blockedWhileOffline()) return;
     if (activeChat?.partial) {
       await ensureChatFull(activeChat);
       if (activeChat?.partial) return;
@@ -5660,6 +5667,11 @@
         if (activeId === id) error = stopFailureMessage(e);
       });
       reconcileStoppedTurn(id, turnId);
+    } else if (isWorkRunning(id)) {
+      // no backend turn id yet: work_agent_start (or the save it waits on)
+      // still hangs on an unreachable server. Settle locally; if the start
+      // lands later, runWorkTurn sees a stale turn and stops the orphan.
+      workForceSettle.get(id)?.();
     }
     cancelPendingAsk(id, "(the user interrupted before answering)");
     if (aborters.has(id)) chatStopIds.add(id);
