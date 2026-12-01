@@ -59,7 +59,7 @@
   import Tooltip from "$lib/Tooltip.svelte";
   import GitPanel from "$lib/GitPanel.svelte";
   import { baseEngineId, changesCliAccount, type WorkAccountInfo } from "$lib/workGate";
-  import { connectionBannerText, onConnectionChange, stopFailureMessage, type ConnectionState } from "$lib/connection";
+  import { connectionBannerText, isTransportError, onConnectionChange, stopFailureMessage, type ConnectionState } from "$lib/connection";
   import { BridgeChannel, backendBaseUrl, invokeOrBridge, bridgeAvailable, isRemoteServer, isServerBacked, activeServerId, switchServer, listServers, connectServer, touchServer, removeServer, renameServer, serverLbProxyUrl, searchServerChats, openChatInWindow, type ServerInfo, type ServerChatHit } from "$lib/bridge";
   import { extractSessionId, sessionLinkAction } from "$lib/deepLink";
   import { orderPaletteRows, remoteQueryFor, sessionIdIn, showHostLabels, describeServerSearchError, mergeLocalServerHits } from "$lib/palette";
@@ -4404,6 +4404,10 @@
           : await canonicalWorkspace(rawWs);
       } catch (e: any) {
         const msg = typeof e === "string" ? e : (e?.message ?? String(e));
+        if (isTransportError(e)) {
+          error = "Couldn't reach the server, so the message wasn't sent. It's still in the box; send it again once the connection is back.";
+          return;
+        }
         workspaceError = msg;
         error = `Workspace invalid: ${msg}`;
         return;
