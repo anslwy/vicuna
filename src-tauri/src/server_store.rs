@@ -237,9 +237,18 @@ async fn insert_messages<'c>(
     chat_id: &str,
     messages: &[crate::MsgSaveRow],
 ) -> Result<(), sqlx::Error> {
+    // windows that loaded the chat with `lazyImages` send image references
+    // back: swap each for the stored bytes BEFORE the old rows are deleted,
+    // so a save can never replace a picture with its placeholder
+    let resolved = resolve_image_refs(tx, chat_id, messages).await?;
     sqlx::query("DELETE FROM messages WHERE chat_id = $1").bind(chat_id).execute(&mut **tx).await?;
     for (i, m) in messages.iter().enumerate() {
-        let images = m.images.as_ref().map(|v| serde_json::to_string(v).unwrap_or_default());
+        let imgs = m.images.as_ref().map(|v| {
+            v.iter()
+                .filter_map(|x| if is_image_ref(x) { resolved.get(x.as_str()).cloned() } else { Some(x.clone()) })
+                .collect::<Vec<String>>()
+        });
+        let images = imgs.filter(|v| !v.is_empty()).map(|v| serde_json::to_string(&v).unwrap_or_default());
         sqlx::query(
             "INSERT INTO messages (chat_id, role, content, thinking, model, idx, images, gen_ms, gen_tps, summary, gen_cost, workspace, context_cleared) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
@@ -260,6 +269,92 @@ async fn insert_messages<'c>(
         .await?;
     }
     Ok(())
+}
+
+/// Prefix of an image reference: what `lazy_images` puts in place of a stored
+/// picture (its content hash, so it survives message deletes/reorders/copies).
+pub const IMAGE_REF_PREFIX: &str = "vicuna-img:";
+
+pub fn is_image_ref(s: &str) -> bool {
+    s.starts_with(IMAGE_REF_PREFIX)
+}
+
+pub fn image_ref(data: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(data.as_bytes());
+    let hex: String = h.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("{IMAGE_REF_PREFIX}{hex}")
+}
+
+/// Replace every stored image in a loaded chat with its reference: a long
+/// session with pictures then loads as text (13 MB -> ~1 MB on a real lead).
+/// The window fetches each picture on demand with `chat_image`.
+pub fn lazy_images(chat: &mut Value) {
+    if let Some(msgs) = chat["messages"].as_array_mut() {
+        for m in msgs {
+            if let Some(imgs) = m.get_mut("images").and_then(Value::as_array_mut) {
+                for img in imgs.iter_mut() {
+                    if let Some(s) = img.as_str() {
+                        if !is_image_ref(s) {
+                            *img = Value::String(image_ref(s));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Stored images (data URLs) keyed by reference: this chat's first, every
+/// chat's when `everywhere` (a reference copied from another session).
+async fn stored_images<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
+    ex: E,
+    chat_id: Option<&str>,
+) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<Option<String>> = match chat_id {
+        Some(id) => sqlx::query_scalar("SELECT images FROM messages WHERE chat_id = $1 AND images IS NOT NULL").bind(id).fetch_all(ex).await?,
+        None => sqlx::query_scalar("SELECT images FROM messages WHERE images IS NOT NULL").fetch_all(ex).await?,
+    };
+    let mut out = std::collections::HashMap::new();
+    for raw in rows.into_iter().flatten() {
+        if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
+            for d in list {
+                if !is_image_ref(&d) {
+                    out.insert(image_ref(&d), d);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn resolve_image_refs<'c>(
+    tx: &mut sqlx::Transaction<'c, sqlx::Sqlite>,
+    chat_id: &str,
+    messages: &[crate::MsgSaveRow],
+) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+    let wanted: std::collections::HashSet<&str> =
+        messages.iter().flat_map(|m| m.images.iter().flatten()).map(String::as_str).filter(|s| is_image_ref(s)).collect();
+    if wanted.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut found = stored_images(&mut **tx, Some(chat_id)).await?;
+    if wanted.iter().any(|r| !found.contains_key(*r)) {
+        found = stored_images(&mut **tx, None).await?;
+    }
+    found.retain(|k, _| wanted.contains(k.as_str()));
+    Ok(found)
+}
+
+/// One stored picture of a chat by reference (`chat_image`), falling back to
+/// every chat (a message copied over from another session).
+pub async fn load_chat_image(pool: &SqlitePool, id: &str, r: &str) -> Result<Option<String>, String> {
+    let err = |e: sqlx::Error| format!("load image: {e}");
+    let mine = stored_images(pool, Some(id)).await.map_err(err)?;
+    if let Some(d) = mine.get(r) {
+        return Ok(Some(d.clone()));
+    }
+    Ok(stored_images(pool, None).await.map_err(err)?.remove(r))
 }
 
 /// Replace the given chats (row + every message) and delete `deleted`, in one
@@ -791,6 +886,51 @@ mod tests {
             "id": id, "title": title, "createdAt": 1, "updatedAt": 2, "mode": "work", "workspace": "/srv/p",
             "messages": msgs.iter().map(|(r, c)| json!({ "role": r, "content": c, "thinking": "", "images": null })).collect::<Vec<_>>(),
         })
+    }
+
+    #[tokio::test]
+    async fn lazy_image_refs_resolve_back_to_the_stored_bytes() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        init_schema(&pool).await.unwrap();
+        let (a, b) = ("data:image/png;base64,AAAA", "data:image/jpeg;base64,BBBB");
+        let mut chat = row("p", "P", &[("user", "one"), ("assistant", "r1"), ("user", "two"), ("assistant", "r2")]);
+        chat["messages"][0]["images"] = json!([a]);
+        chat["messages"][2]["images"] = json!([b, a]);
+        merge_json(&pool, &json!([chat]), vec![], &Default::default()).await.unwrap();
+
+        // the window loads it lazily: refs only, no bytes
+        let mut lazy = load_chat(&pool, "p").await.unwrap().unwrap();
+        lazy_images(&mut lazy);
+        let text = lazy.to_string();
+        assert!(!text.contains("base64"), "{text}");
+        let ra = lazy["messages"][0]["images"][0].as_str().unwrap().to_string();
+        let rb = lazy["messages"][2]["images"][0].as_str().unwrap().to_string();
+        assert!(is_image_ref(&ra) && is_image_ref(&rb) && ra != rb);
+        assert_eq!(load_chat_image(&pool, "p", &rb).await.unwrap().as_deref(), Some(b));
+
+        // it saves the refs back after deleting the first pair: positions
+        // shift, the pictures must still land on the right messages
+        lazy["messages"].as_array_mut().unwrap().drain(0..2);
+        lazy.as_object_mut().unwrap().remove("rev");
+        merge_json(&pool, &json!([lazy.clone()]), vec![], &Default::default()).await.unwrap();
+        let full = load_chat(&pool, "p").await.unwrap().unwrap();
+        assert_eq!(full["messages"][0]["images"], json!([b, a]));
+
+        // the turn recorder writing the same refs again keeps the bytes
+        write_messages(&pool, "p", lazy["messages"].as_array().unwrap(), None).await.unwrap();
+        assert_eq!(load_chat(&pool, "p").await.unwrap().unwrap()["messages"][0]["images"], json!([b, a]));
+
+        // a ref copied into another session resolves from the original
+        let mut copy = row("q", "Q", &[("user", "copied")]);
+        copy["messages"][0]["images"] = json!([rb.clone()]);
+        merge_json(&pool, &json!([copy]), vec![], &Default::default()).await.unwrap();
+        assert_eq!(load_chat(&pool, "q").await.unwrap().unwrap()["messages"][0]["images"], json!([b]));
+
+        // an unknown ref is dropped, never stored as a placeholder
+        let mut bad = row("r", "R", &[("user", "x")]);
+        bad["messages"][0]["images"] = json!(["vicuna-img:00000000000000000000000000000000"]);
+        merge_json(&pool, &json!([bad]), vec![], &Default::default()).await.unwrap();
+        assert!(load_chat(&pool, "r").await.unwrap().unwrap()["messages"][0].get("images").map_or(true, |v| v.is_null()));
     }
 
     #[tokio::test]
