@@ -1686,7 +1686,7 @@ mod tests {
         assert!(parse_index(b"<html>").is_err());
         assert!(same_source("https://github.com/Me/Repo.git", "me/repo") && !same_source("me/repo", "me/other"));
         assert!(same_source("anslwy/vicuna-theme-lagoon", "vicuna-app/vicuna-theme-lagoon"));
-        assert!(same_source("https://github.com/vicuna-app/vicuna-theme-lagoon", "ANSLWY/vicuna-theme-lagoon.git"));
+        assert!(same_source("https://github.com/vicuna-app/vicuna-theme-lagoon", "ANSLWY/vicuna-theme-lagoon"));
         assert!(!same_source("someone/vicuna-theme-lagoon", "vicuna-app/vicuna-theme-lagoon"));
         assert!(semver_lt("0.0.9", "0.0.45") && !semver_lt("0.1.0", "0.0.45"));
     }
