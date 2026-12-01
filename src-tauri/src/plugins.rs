@@ -1268,13 +1268,13 @@ pub fn storage(cmd: &str, id: &str, key: Option<&str>, value: Option<&Value>) ->
 }
 
 // ---------------------------------------------------------------------------
-// Explore: the official plugin index (github.com/anslwy/vicuna-plugins).
+// Explore: the official plugin index (github.com/vicuna-app/vicuna-plugins).
 // Fetched by the server (so remote/headless windows work), cached for a few
 // minutes, and treated as untrusted: entries that break any rule are
 // dropped, never repaired.
 
 /// The official index. `VICUNA_PLUGINS_INDEX_URL` overrides it (tests).
-pub const INDEX_URL: &str = "https://raw.githubusercontent.com/anslwy/vicuna-plugins/main/index.json";
+pub const INDEX_URL: &str = "https://raw.githubusercontent.com/vicuna-app/vicuna-plugins/main/index.json";
 const INDEX_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 const MAX_INDEX: usize = 512 * 1024;
 const MAX_INDEX_ENTRIES: usize = 500;
@@ -1412,10 +1412,17 @@ fn semver_lt(a: &str, b: &str) -> bool {
     p(a) < p(b)
 }
 
-/// Same repo, whatever spelling the install used (`owner/repo`, URL, `.git`).
+/// The official repos moved from `anslwy` to the `vicuna-app` org (GitHub
+/// redirects); plugins installed before the move still record the old owner.
+fn canonical_owner(owner: &str) -> &str {
+    if owner.eq_ignore_ascii_case("anslwy") { "vicuna-app" } else { owner }
+}
+
+/// Same repo, whatever spelling the install used (`owner/repo`, URL, `.git`,
+/// pre-transfer `anslwy/` owner).
 fn same_source(a: &str, b: &str) -> bool {
     match (parse_source(a), parse_source(b)) {
-        (Ok(Source::Repo { owner: o1, repo: r1 }), Ok(Source::Repo { owner: o2, repo: r2 })) => o1.eq_ignore_ascii_case(&o2) && r1.eq_ignore_ascii_case(&r2),
+        (Ok(Source::Repo { owner: o1, repo: r1 }), Ok(Source::Repo { owner: o2, repo: r2 })) => canonical_owner(&o1).eq_ignore_ascii_case(canonical_owner(&o2)) && r1.eq_ignore_ascii_case(&r2),
         _ => false,
     }
 }
@@ -1626,15 +1633,15 @@ mod tests {
     }
 
     fn idx_entry() -> Value {
-        json!({"id":"lagoon","name":"Lagoon","description":"Teal themes.","author":"anslwy","source":"anslwy/vicuna-theme-lagoon",
-            "kinds":["theme"],"icon":"https://raw.githubusercontent.com/anslwy/vicuna-plugins/main/icons/lagoon.svg",
-            "screenshot":"https://github.com/anslwy/vicuna-plugins/raw/main/s.jpg","tags":["dark"],"minVicuna":"0.0.45"})
+        json!({"id":"lagoon","name":"Lagoon","description":"Teal themes.","author":"anslwy","source":"vicuna-app/vicuna-theme-lagoon",
+            "kinds":["theme"],"icon":"https://raw.githubusercontent.com/vicuna-app/vicuna-plugins/main/icons/lagoon.svg",
+            "screenshot":"https://github.com/vicuna-app/vicuna-plugins/raw/main/s.jpg","tags":["dark"],"minVicuna":"0.0.45"})
     }
 
     #[test]
     fn index_entries_are_validated_not_repaired() {
         let ok = parse_entry(&idx_entry()).unwrap();
-        assert_eq!((ok.source.as_str(), ok.kinds.clone(), ok.min_vicuna.as_deref()), ("anslwy/vicuna-theme-lagoon", vec!["theme".to_string()], Some("0.0.45")));
+        assert_eq!((ok.source.as_str(), ok.kinds.clone(), ok.min_vicuna.as_deref()), ("vicuna-app/vicuna-theme-lagoon", vec!["theme".to_string()], Some("0.0.45")));
         let bad = |k: &str, v: Value| {
             let mut e = idx_entry();
             e[k] = v;
@@ -1678,6 +1685,9 @@ mod tests {
         assert!(parse_index(br#"{"version": 1}"#).is_err());
         assert!(parse_index(b"<html>").is_err());
         assert!(same_source("https://github.com/Me/Repo.git", "me/repo") && !same_source("me/repo", "me/other"));
+        assert!(same_source("anslwy/vicuna-theme-lagoon", "vicuna-app/vicuna-theme-lagoon"));
+        assert!(same_source("https://github.com/vicuna-app/vicuna-theme-lagoon", "ANSLWY/vicuna-theme-lagoon.git"));
+        assert!(!same_source("someone/vicuna-theme-lagoon", "vicuna-app/vicuna-theme-lagoon"));
         assert!(semver_lt("0.0.9", "0.0.45") && !semver_lt("0.1.0", "0.0.45"));
     }
 

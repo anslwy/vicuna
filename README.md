@@ -9,8 +9,8 @@
 <p align="center">Vicuna is a local-first desktop app and headless server for the coding agent CLIs you already use. Run agents on your machine or your own server, with a built-in editor, terminal, and live browser.</p>
 
 <p align="center">
-  <a href="https://github.com/anslwy/vicuna/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/anslwy/vicuna?include_prereleases&style=flat-square"></a>
-  <a href="https://www.apache.org/licenses/LICENSE-2.0"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/anslwy/vicuna?style=flat-square"></a>
+  <a href="https://github.com/vicuna-app/vicuna/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/vicuna-app/vicuna?include_prereleases&style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/vicuna-app/vicuna?style=flat-square"></a>
 </p>
 
 https://github.com/user-attachments/assets/c39c18fc-dd8b-48d8-b88d-20f9853b26ee
@@ -111,13 +111,13 @@ macOS builds (`.dmg` and CLI) are signed with an Apple Developer ID certificate 
 **macOS / Linux:**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anslwy/vicuna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/vicuna-app/vicuna/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/anslwy/vicuna/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/vicuna-app/vicuna/main/install.ps1 | iex
 ```
 
 ### First run
@@ -133,7 +133,7 @@ Ollama is optional: only Chat mode with local models needs it (see [Prerequisite
 Run Vicuna on a workstation, home server, or VPS and connect from the desktop app or any browser (Linux and macOS, no `sudo` required). The CLI is optional and only for the server; the desktop app needs no terminal command.
 
 ```sh
-curl -fsSL https://github.com/anslwy/vicuna/releases/latest/download/install-cli.sh | sh
+curl -fsSL https://github.com/vicuna-app/vicuna/releases/latest/download/install-cli.sh | sh
 vicuna serve --tailscale
 ```
 
@@ -212,4 +212,4 @@ cargo check --manifest-path src-tauri/Cargo.toml
 
 ## License
 
-[Apache-2.0](LICENSE)
+[MIT](LICENSE)

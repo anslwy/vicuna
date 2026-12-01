@@ -8,7 +8,7 @@
 // does the work exactly like a terminal `vicuna upgrade`. The desktop's
 // embedded server never upgrades itself: the app updater owns that binary.
 
-const REPO: &str = "anslwy/vicuna";
+const REPO: &str = "vicuna-app/vicuna";
 
 /// Which build the in-app upgrade targets: the app's Settings → Update
 /// channel. Older clients send no `channel` → stable.
@@ -246,7 +246,7 @@ mod tests {
     use super::*;
     #[test]
     fn progress_follows_the_log() {
-        let log = "==> Checking the latest release of anslwy/vicuna\n    installed: 0.0.37   latest: v0.0.38\n==> Downloading vicuna-linux-x86_64.tar.gz\n    downloaded 4.0 / 16.0 MB (25%)\n";
+        let log = "==> Checking the latest release of vicuna-app/vicuna\n    installed: 0.0.37   latest: v0.0.38\n==> Downloading vicuna-linux-x86_64.tar.gz\n    downloaded 4.0 / 16.0 MB (25%)\n";
         let p = parse_progress(log);
         assert_eq!(p["stage"], "Downloading vicuna-linux-x86_64.tar.gz…");
         assert_eq!(p["percent"], 25);

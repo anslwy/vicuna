@@ -2,10 +2,10 @@
 // src/lib/appUpdate.ts: the Tauri signed-updater flow for win/mac/linux.
 //
 // Desktop (Tauri) uses `@tauri-apps/plugin-updater` against:
-//   https://github.com/anslwy/vicuna/releases/latest/download/latest.json
+//   https://github.com/vicuna-app/vicuna/releases/latest/download/latest.json
 // Plain-browser dev mode (no Tauri) falls back to opening the releases page.
 
-export const APP_UPDATE_REPO = 'anslwy/vicuna';
+export const APP_UPDATE_REPO = 'vicuna-app/vicuna';
 export const APP_UPDATE_REPO_URL = `https://github.com/${APP_UPDATE_REPO}`;
 export const APP_UPDATE_LATEST_JSON_URL = `https://github.com/${APP_UPDATE_REPO}/releases/latest/download/latest.json`;
 export const APP_UPDATE_RELEASES_URL = `https://github.com/${APP_UPDATE_REPO}/releases/latest`;

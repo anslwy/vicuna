@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Repo = if ($env:VICUNA_REPO) { $env:VICUNA_REPO } else { 'anslwy/vicuna' }
+$Repo = if ($env:VICUNA_REPO) { $env:VICUNA_REPO } else { 'vicuna-app/vicuna' }
 $Headers = @{ 'User-Agent' = 'vicuna-installer' }
 
 function Find-SetupUrl {

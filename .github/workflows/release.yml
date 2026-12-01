@@ -6,11 +6,11 @@
 #     <maj>.<min>.<patch+1>-dev.<commit time> (scripts/dev-version.mjs) and, with
 #     the signing secret, also upload signed updater bundles + a `latest.json`
 #     (publish-dev) for the in-app Dev update channel:
-#     https://github.com/anslwy/vicuna/releases/download/latest/latest.json
+#     https://github.com/vicuna-app/vicuna/releases/download/latest/latest.json
 #   * manual run with `version` (Actions → Build + release → Run workflow):
 #     a versioned, signed release `v<version>` with Tauri updater bundles and
 #     `latest.json`, which installed apps poll via
-#     https://github.com/anslwy/vicuna/releases/latest/download/latest.json
+#     https://github.com/vicuna-app/vicuna/releases/latest/download/latest.json
 #     (tauri.conf.json → plugins.updater). Mirrors cojudge's
 #     .github/workflows/release-desktop.yml. Bump first with
 #     `scripts/update-version.sh <version>` and merge to main.
@@ -264,13 +264,13 @@ jobs:
           **macOS / Linux:**
 
              ```sh
-             curl -fsSL https://raw.githubusercontent.com/anslwy/vicuna/main/install.sh | sh -s -- latest
+             curl -fsSL https://raw.githubusercontent.com/vicuna-app/vicuna/main/install.sh | sh -s -- latest
              ```
 
           **Windows (PowerShell):**
 
              ```powershell
-             $env:VICUNA_VERSION='latest'; irm https://raw.githubusercontent.com/anslwy/vicuna/main/install.ps1 | iex
+             $env:VICUNA_VERSION='latest'; irm https://raw.githubusercontent.com/vicuna-app/vicuna/main/install.ps1 | iex
              ```
 
           All three talk to Ollama at `http://localhost:11434`: install Ollama
@@ -726,7 +726,7 @@ jobs:
           gh release upload latest --clobber dist/* scripts/install-cli.sh
 
   # Rolling dev builds only: write latest.json for the Dev update channel
-  # (https://github.com/anslwy/vicuna/releases/download/latest/latest.json) and
+  # (https://github.com/vicuna-app/vicuna/releases/download/latest/latest.json) and
   # drop desktop assets left over from earlier dev versions. Without the
   # updater signing secret there are no signed bundles, so only the cleanup runs.
   publish-dev:
@@ -930,7 +930,7 @@ jobs:
           RELEASE_NOTES: |
             ## Automatic updates
 
-            Vicuna checks `github.com/anslwy/vicuna/releases` for new versions on startup.
+            Vicuna checks `github.com/vicuna-app/vicuna/releases` for new versions on startup.
             Use **Settings → App updates → Check for updates** to check manually, install in-app, and restart to apply.
 
             - macOS (universal `.dmg` / `.app.tar.gz`): in-app install supported when launched from `/Applications`.
@@ -942,13 +942,13 @@ jobs:
             **macOS / Linux:**
 
             ```sh
-            curl -fsSL https://raw.githubusercontent.com/anslwy/vicuna/main/install.sh | sh -s -- v${{ inputs.version }}
+            curl -fsSL https://raw.githubusercontent.com/vicuna-app/vicuna/main/install.sh | sh -s -- v${{ inputs.version }}
             ```
 
             **Windows (PowerShell):**
 
             ```powershell
-            $env:VICUNA_VERSION='v${{ inputs.version }}'; irm https://raw.githubusercontent.com/anslwy/vicuna/main/install.ps1 | iex
+            $env:VICUNA_VERSION='v${{ inputs.version }}'; irm https://raw.githubusercontent.com/vicuna-app/vicuna/main/install.ps1 | iex
             ```
 
             ## First run
@@ -962,7 +962,7 @@ jobs:
             ## Vicuna server (headless, for a VPS or another machine)
 
             ```sh
-            curl -fsSL https://github.com/anslwy/vicuna/releases/download/v${{ inputs.version }}/install-cli.sh | VICUNA_VERSION=${{ inputs.version }} sh
+            curl -fsSL https://github.com/vicuna-app/vicuna/releases/download/v${{ inputs.version }}/install-cli.sh | VICUNA_VERSION=${{ inputs.version }} sh
             vicuna serve --tailscale                # prints the URL + token to paste into the app
             vicuna install-service --tailscale      # keep it running (systemd user unit / launchd)
             ```

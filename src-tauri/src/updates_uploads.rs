@@ -162,7 +162,7 @@ pub fn parse_release_info(v: &serde_json::Value) -> Result<serde_json::Value, St
     let html_url = v
         .get("html_url")
         .and_then(|t| t.as_str())
-        .unwrap_or("https://github.com/anslwy/vicuna/releases/latest");
+        .unwrap_or("https://github.com/vicuna-app/vicuna/releases/latest");
     let assets = v
         .get("assets")
         .and_then(|a| a.as_array())
@@ -208,7 +208,7 @@ pub async fn github_latest_release_logic() -> Result<serde_json::Value, String> 
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| format!("update check failed: {e}"))?
-        .get("https://api.github.com/repos/anslwy/vicuna/releases/tags/latest")
+        .get("https://api.github.com/repos/vicuna-app/vicuna/releases/tags/latest")
         .header("User-Agent", "vicuna-update-check/1.0")
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -225,12 +225,20 @@ pub async fn github_latest_release_logic() -> Result<serde_json::Value, String> 
     parse_release_info(&data)
 }
 
+/// Release attachments of this repo, under its current owner (vicuna-app)
+/// or the pre-transfer one (anslwy; GitHub redirects), so links stored
+/// before the org move keep working.
+pub(crate) fn is_release_download_url(url: &str) -> bool {
+    ["https://github.com/vicuna-app/vicuna/releases/download/", "https://github.com/anslwy/vicuna/releases/download/"]
+        .iter()
+        .any(|p| url.strip_prefix(p).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/')))
+}
+
 /// Download a release attachment into ~/Downloads. The URL is allowlisted
 /// to this repo's release attachments; the file name is flattened to its
 /// final component. Returns the absolute path for the UI to open.
 pub async fn github_download_asset_logic(url: String, file_name: String) -> Result<String, String> {
-    const PREFIX: &str = "https://github.com/anslwy/vicuna/releases/download/";
-    if !url.starts_with(PREFIX) {
+    if !is_release_download_url(&url) {
         return Err("refusing non-release URL".to_string());
     }
     let name = std::path::Path::new(file_name.trim())
@@ -361,4 +369,17 @@ pub async fn upload_read_file_logic(session_id: String, name: String) -> Result<
         truncated,
         size,
     })
+}
+
+#[cfg(test)]
+mod org_move_tests {
+    #[test]
+    fn release_download_allowlist_accepts_both_owners() {
+        use super::is_release_download_url as ok;
+        assert!(ok("https://github.com/vicuna-app/vicuna/releases/download/latest/Vicuna.dmg"));
+        assert!(ok("https://github.com/anslwy/vicuna/releases/download/v0.1.0/Vicuna.dmg"));
+        for bad in ["https://github.com/evil/vicuna/releases/download/x", "https://github.com/vicuna-app/vicuna/releases/download/",
+                    "https://github.com/vicuna-app/vicuna-evil/releases/download/x", "http://github.com/anslwy/vicuna/releases/download/x",
+                    "https://github.com/vicuna-app/vicuna/releases/download//evil"] { assert!(!ok(bad), "{bad}"); }
+    }
 }

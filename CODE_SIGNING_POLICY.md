@@ -13,7 +13,7 @@ macOS release binaries (`.dmg` and CLI) are signed with an Apple Developer ID ce
 - **Committers & Reviewers:** [@anslwy](https://github.com/anslwy)
 - **Approvers:** [@anslwy](https://github.com/anslwy)
 
-All signed releases require source code hosted in this public repository (`anslwy/vicuna`) under the [Apache-2.0](LICENSE) license and are built in reproducible GitHub Actions workflows without proprietary components.
+All signed releases require source code hosted in this public repository (`vicuna-app/vicuna`) under the [MIT](LICENSE) license and are built in reproducible GitHub Actions workflows without proprietary components.
 
 ## Privacy Policy
 

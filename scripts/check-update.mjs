@@ -69,7 +69,7 @@ const rolling = {
   tag: "latest",
   publishedAt: "2026-10-28T18:29:59Z",
   updatedAt: "2026-10-31T15:53:28Z",
-  htmlUrl: "https://github.com/anslwy/vicuna/releases/tag/latest",
+  htmlUrl: "https://github.com/vicuna-app/vicuna/releases/tag/latest",
   assets: [
     { name: "Vicuna_0.1.0_universal.dmg", url: "u-dmg", uploadedAt: "2026-10-31T15:53:28Z" },
     { name: "Vicuna_0.1.0_setup.exe", url: "u-exe", uploadedAt: "2026-10-31T15:52:16Z" }
