@@ -185,10 +185,16 @@ export async function serverLbProxyUrl(id: string): Promise<string> {
 }
 
 /** One call to the active server: `{ok, data | error}` unwrapped. */
+const QUICK_TIMEOUT_MS = 10_000;
+const QUICK_CMDS = new Set(["work_validate_root", "work_ensure_scratch_workspace"]);
+
 async function serverInvoke(cmd: string, args: Record<string, any>): Promise<any> {
   const { invoke } = await import("@tauri-apps/api/core");
   // Sign-in holds the request until the user finishes the OAuth flow.
-  const timeoutMs = cmd === "mcp_signin" ? 6 * 60_000 : undefined;
+  // Quick calls the composer awaits before a sent message even appears:
+  // fail in seconds instead of the 120 s default, or a dead connection
+  // swallows the send with nothing on screen.
+  const timeoutMs = cmd === "mcp_signin" ? 6 * 60_000 : QUICK_CMDS.has(cmd) ? QUICK_TIMEOUT_MS : undefined;
   let r: any;
   const startedAt = Date.now();
   try {
