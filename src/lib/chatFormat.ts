@@ -1,6 +1,7 @@
 import type { ChatMsg } from "$lib/ollama";
 import type { Chat } from "$lib/store";
 import { latestContextStartIndex } from "$lib/sessionEngine";
+import { modelImages } from "$lib/imageRefs";
 
 export type AccentDef = {
   label: string;
@@ -109,9 +110,9 @@ export function stripHarnessMarkup(content: string): string {
 
 export function toHistory(m: ChatMsg): ChatMsg {
   const content = m.role === "assistant" ? stripHarnessMarkup(m.content) : m.content;
-  const base: ChatMsg = m.images?.length
-    ? { role: m.role, content, images: [...m.images] }
-    : { role: m.role, content };
+  // image references (a lazily loaded session) are not pictures a model can use
+  const images = modelImages(m.images);
+  const base: ChatMsg = images ? { role: m.role, content, images } : { role: m.role, content };
   if (m.tool_calls?.length) base.tool_calls = m.tool_calls;
   if (m.tool_name) base.tool_name = m.tool_name;
   return base;

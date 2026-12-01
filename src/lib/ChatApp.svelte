@@ -59,6 +59,8 @@
   import Tooltip from "$lib/Tooltip.svelte";
   import GitPanel from "$lib/GitPanel.svelte";
   import { baseEngineId, changesCliAccount, type WorkAccountInfo } from "$lib/workGate";
+  import LazyImg from "$lib/LazyImg.svelte";
+  import { isImageRef, resolveImage } from "$lib/lazyImages";
   import { connectionBannerText, isTransportError, onConnectionChange, stopFailureMessage, type ConnectionState } from "$lib/connection";
   import { BridgeChannel, backendBaseUrl, invokeOrBridge, bridgeAvailable, isRemoteServer, isServerBacked, activeServerId, switchServer, listServers, connectServer, touchServer, removeServer, renameServer, serverLbProxyUrl, searchServerChats, openChatInWindow, type ServerInfo, type ServerChatHit } from "$lib/bridge";
   import { extractSessionId, sessionLinkAction } from "$lib/deepLink";
@@ -1694,7 +1696,7 @@
         .then(() => invokeOrBridge("session_delete", { id }))
         .catch(async (e: unknown) => {
           if (serverSessionTools) {
-            const raw = await invokeOrBridge<unknown>("chats_get", { id }).catch(() => null);
+            const raw = await invokeOrBridge<unknown>("chats_get", { id, lazyImages: true }).catch(() => null);
             if (raw && !chats.some((c) => c.id === id)) adoptChatTurn(raw);
           }
           error = e instanceof Error ? e.message : String(e);
@@ -3100,7 +3102,7 @@
       c = r;
       if (makingLead && prevLeadIds.length > 0) {
         for (const prevId of prevLeadIds) {
-          const raw = await invokeOrBridge<any>("chats_get", { id: prevId }).catch(() => null);
+          const raw = await invokeOrBridge<any>("chats_get", { id: prevId, lazyImages: true }).catch(() => null);
           if (raw && typeof raw.id === "string") {
             const fresh = adoptServerChat(raw);
             if (serverChatFeeds.has(fresh.id) || workRunningIds.includes(fresh.id)) {
@@ -3513,7 +3515,11 @@
   // fullscreen image viewer (composer thumbnails + in-thread pictures)
   let lightboxSrc = $state<string | null>(null);
   function openLightbox(src: string) {
-    lightboxSrc = src;
+    if (!isImageRef(src)) {
+      lightboxSrc = src;
+      return;
+    }
+    void resolveImage(activeId, src).then((d) => (lightboxSrc = d)).catch(() => {});
   }
   function closeLightbox() {
     lightboxSrc = null;
@@ -3864,7 +3870,7 @@
   }
 
   async function reloadServerChatTurn(id: string) {
-    const raw = await invokeOrBridge<unknown>("chats_get", { id }).catch(() => null);
+    const raw = await invokeOrBridge<unknown>("chats_get", { id, lazyImages: true }).catch(() => null);
     if (raw && chats.some((c) => c.id === id) && !unloading) adoptChatTurn(raw);
   }
 
@@ -6167,7 +6173,7 @@
         if (!local || (typeof raw.rev === "number" && typeof base === "number" && raw.rev > base)) {
           if (local && !local.partial && raw.partial) {
             // a full copy here stays full: fetch the new revision whole
-            const full = await invokeOrBridge<any>("chats_get", { id: raw.id }).catch(() => null);
+            const full = await invokeOrBridge<any>("chats_get", { id: raw.id, lazyImages: true }).catch(() => null);
             if (!full || workRunningIds.includes(raw.id) || serverChatFeeds.has(raw.id)) continue;
             const fresh = adoptServerChat(full);
             withPreservedScroll(fresh.id, () => {
@@ -6196,7 +6202,7 @@
     for (const id of Object.keys(live)) {
       if (workTurnIds.has(id) || workRunningIds.includes(id)) continue;
       if (!chats.some((x) => x.id === id)) {
-        const raw = await invokeOrBridge<any>("chats_get", { id }).catch(() => null);
+        const raw = await invokeOrBridge<any>("chats_get", { id, lazyImages: true }).catch(() => null);
         if (!raw || chats.some((x) => x.id === id)) continue;
         chats = [adoptServerChat(raw), ...chats];
       }
@@ -6225,7 +6231,7 @@
     let p = fullLoads.get(id);
     if (!p) {
       p = (async () => {
-        const raw = await invokeOrBridge<any>("chats_get", { id }).catch(() => null);
+        const raw = await invokeOrBridge<any>("chats_get", { id, lazyImages: true }).catch(() => null);
         const local = chats.find((x) => x.id === id);
         if (!local?.partial) return;
         if (!raw || typeof raw.id !== "string") {
@@ -6259,7 +6265,7 @@
     if (!chat.partial || chat.messages.length <= MESSAGE_PAGE || tailPreviews[id] || tailLoads.has(id)) return;
     tailLoads.add(id);
     try {
-      const raw = await invokeOrBridge<any>("chats_get", { id, tail: TAIL_FETCH }).catch(() => null);
+      const raw = await invokeOrBridge<any>("chats_get", { id, tail: TAIL_FETCH, lazyImages: true }).catch(() => null);
       const local = chats.find((x) => x.id === id);
       if (!local?.partial || !raw || typeof raw.id !== "string") return;
       // an older server ignores `tail` and sends everything: that's the full copy
@@ -6327,7 +6333,7 @@
    *  ended, or when a save was refused). Local metadata (title, pins) stays;
    *  if it differs, the next save sends it on top of the adopted revision. */
   async function refreshServerChat(id: string) {
-    const raw = await invokeOrBridge<any>("chats_get", { id }).catch(() => null);
+    const raw = await invokeOrBridge<any>("chats_get", { id, lazyImages: true }).catch(() => null);
     if (!raw) return;
     const local = chats.find((x) => x.id === id);
     const fresh = adoptServerChat(raw);
@@ -7083,7 +7089,7 @@
       const c = live();
       const sent = c?.messages[index - 1];
       if (persist && !opts.retried && msg.startsWith("SESSION_CHANGED") && c && sent?.role === "user" && isCurrentTurn()) {
-        const raw = await invokeOrBridge<any>("chats_get", { id: chat.id }).catch(() => null);
+        const raw = await invokeOrBridge<any>("chats_get", { id: chat.id, lazyImages: true }).catch(() => null);
         if (raw && isCurrentTurn()) {
           const fresh = adoptServerChat(raw);
           // the server's copy wins whole (title, pins, …: a rename made
@@ -7758,7 +7764,7 @@
           {#each card.images as img, k}
             <div class="image-chip">
               <button class="image-open" aria-label="View attached image {k + 1} fullscreen" onclick={() => openLightbox(img)}>
-                <img src={img} alt="" />
+                <LazyImg chatId={activeId} src={img} />
               </button>
               <button class="image-remove" aria-label="remove image {k + 1}" data-testid="{tid}-image-remove-{k}" onclick={() => { card.images = card.images.filter((_, j) => j !== k); }}>×</button>
             </div>
@@ -8213,7 +8219,7 @@
                       {#each editImages as img, k}
                         <div class="image-chip">
                           <button class="image-open" aria-label="View attached image {k + 1} fullscreen" onclick={() => openLightbox(img)}>
-                            <img src={img} alt="" />
+                            <LazyImg chatId={activeId} src={img} />
                           </button>
                           <button class="image-remove" aria-label="remove image {k + 1}" onclick={() => { editImages = editImages.filter((_, j) => j !== k); }}>×</button>
                         </div>
@@ -8234,7 +8240,7 @@
                 <div class="msg-images">
                   {#each m.images as img, k}
                     <button class="msg-image-open" aria-label="View attached picture {k + 1} fullscreen" onclick={() => openLightbox(img)}>
-                      <img src={img} alt="" />
+                      <LazyImg chatId={activeId} src={img} />
                     </button>
                   {/each}
                 </div>
@@ -8285,7 +8291,7 @@
                       {#each editImages as img, k}
                         <div class="image-chip">
                           <button class="image-open" aria-label="View attached image {k + 1} fullscreen" onclick={() => openLightbox(img)}>
-                            <img src={img} alt="" />
+                            <LazyImg chatId={activeId} src={img} />
                           </button>
                           <button class="image-remove" aria-label="remove image {k + 1}" onclick={() => { editImages = editImages.filter((_, j) => j !== k); }}>×</button>
                         </div>
@@ -8325,7 +8331,7 @@
                 <div class="msg-images assistant-images" data-testid="assistant-images">
                   {#each m.images as img, k}
                     <button class="msg-image-open" aria-label="View picture {k + 1} fullscreen" onclick={() => openLightbox(img)}>
-                      <img src={img} alt="" />
+                      <LazyImg chatId={activeId} src={img} />
                     </button>
                   {/each}
                 </div>
@@ -8560,7 +8566,7 @@
             {#each attachImages as img, k}
               <div class="image-chip" data-testid="image-chip">
                 <button class="image-open" aria-label="View attached image {k + 1} fullscreen" onclick={() => openLightbox(img)}>
-                  <img src={img} alt="" />
+                  <LazyImg chatId={activeId} src={img} />
                 </button>
                 <button class="image-remove" aria-label="remove image {k + 1}" onclick={(e) => { e.stopPropagation(); attachImages = attachImages.filter((_, j) => j !== k); }}>×</button>
               </div>
@@ -9828,13 +9834,13 @@
   :global(.bubble.user .file-pill:focus-visible) { outline: 2px solid var(--accent-fg); outline-offset: 1px; }
   .image-strip { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 2px 10px 2px; }
   .image-chip { position: relative; width: 64px; height: 64px; border-radius: 14px; overflow: hidden; background: var(--card); flex: none; }
-  .image-chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .image-chip :global(img), .image-chip :global(.lazy-img) { width: 100%; height: 100%; object-fit: cover; display: block; }
   .image-open { display: block; width: 100%; height: 100%; border: none; background: none; padding: 0; cursor: zoom-in; }
   .msg-image-open { border: none; background: none; padding: 0; cursor: zoom-in; display: block; }
   .image-chip .image-remove { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; padding: 0; }
   .msg-images { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   .msg-images.assistant-images { margin-top: 10px; margin-bottom: 2px; }
-  .msg-images img { display: block; max-width: min(100%, 320px); max-height: 220px; border-radius: 12px; }
+  .msg-images :global(img) { display: block; max-width: min(100%, 320px); max-height: 220px; border-radius: 12px; }
   .lightbox-backdrop { position: fixed; inset: 0; z-index: 60; border: none; padding: 24px; box-sizing: border-box; background: rgba(0, 0, 0, 0.85); cursor: zoom-out; display: flex; align-items: center; justify-content: center; }
   .lightbox-backdrop img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; }
   /* The leading .spacer right-aligns the row; flex-start (not flex-end) keeps

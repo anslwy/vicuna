@@ -783,8 +783,20 @@ async fn dispatch(
                 None => crate::server_store::load_chat(db, &id).await?,
             };
             let mut chat = chat.unwrap_or(serde_json::Value::Null);
+            if args.get("lazyImages").and_then(|v| v.as_bool()) == Some(true) {
+                crate::server_store::lazy_images(&mut chat);
+            }
             st.redo_history.decorate(&mut chat);
             Ok(chat)
+        }
+        "chat_image" => {
+            let db = st.db.as_ref().ok_or("This bridge stores no chats (run `vicuna serve`).")?;
+            let id = s("id")?;
+            let r = s("ref")?;
+            crate::server_store::load_chat_image(db, &id, &r)
+                .await?
+                .map(serde_json::Value::String)
+                .ok_or_else(|| "image not found".to_string())
         }
         "session_compact" => session_tools::compact(st, args).await,
         "session_clear_context" => session_tools::clear_context(st, args).await,
@@ -1548,6 +1560,7 @@ pub const API_ACTIONS: &[&str] = &[
     "browser_status",
     "browser_stop",
     "browser_takeover",
+    "chat_image",
     "chat_turn_attach",
     "chat_turn_live",
     "chat_turn_start",
