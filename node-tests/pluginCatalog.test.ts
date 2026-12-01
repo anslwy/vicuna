@@ -3,7 +3,7 @@ import test from "node:test";
 import { cardAction, filterCatalog, formatDownloads, githubRepoUrl, pageOf, safeImageUrl, sortCatalog, type CatalogEntry } from "../src/lib/pluginCatalog.ts";
 
 const entry = (over: Partial<CatalogEntry> = {}): CatalogEntry => ({
-  id: "lagoon", name: "Lagoon Themes", description: "Deep teal dark theme.", author: "anslwy", source: "anslwy/vicuna-theme-lagoon",
+  id: "lagoon", name: "Lagoon Themes", description: "Deep teal dark theme.", author: "anslwy", source: "vicuna-app/vicuna-theme-lagoon",
   kinds: ["theme"], tags: ["teal"], installed: null, conflict: false, compatible: true, ...over
 });
 
@@ -33,20 +33,23 @@ test("card action", () => {
 });
 
 test("githubRepoUrl resolves GitHub sources and ignores local/non-GitHub sources", () => {
-  const expected = "https://github.com/anslwy/vicuna-theme-lagoon";
+  const expected = "https://github.com/vicuna-app/vicuna-theme-lagoon";
   for (const src of [
-    "anslwy/vicuna-theme-lagoon",
-    "  anslwy/vicuna-theme-lagoon/  ",
-    "anslwy/vicuna-theme-lagoon.git",
-    "github.com/anslwy/vicuna-theme-lagoon",
-    "https://github.com/anslwy/vicuna-theme-lagoon",
-    "https://github.com/anslwy/vicuna-theme-lagoon/",
-    "https://github.com/anslwy/vicuna-theme-lagoon.git",
-    "http://github.com/anslwy/vicuna-theme-lagoon",
-    "HTTPS://GITHUB.COM/anslwy/vicuna-theme-lagoon.GIT",
+    "vicuna-app/vicuna-theme-lagoon",
+    "  vicuna-app/vicuna-theme-lagoon/  ",
+    "vicuna-app/vicuna-theme-lagoon.git",
+    "github.com/vicuna-app/vicuna-theme-lagoon",
+    "https://github.com/vicuna-app/vicuna-theme-lagoon",
+    "https://github.com/vicuna-app/vicuna-theme-lagoon/",
+    "https://github.com/vicuna-app/vicuna-theme-lagoon.git",
+    "http://github.com/vicuna-app/vicuna-theme-lagoon",
+    "HTTPS://GITHUB.COM/vicuna-app/vicuna-theme-lagoon.GIT",
   ]) {
     assert.equal(githubRepoUrl(src), expected, src);
   }
+  // Plugins installed before the org move still record the old owner.
+  assert.equal(githubRepoUrl("anslwy/vicuna-theme-lagoon"), "https://github.com/anslwy/vicuna-theme-lagoon");
+  assert.equal(githubRepoUrl("https://github.com/anslwy/vicuna-theme-lagoon.git"), "https://github.com/anslwy/vicuna-theme-lagoon");
   assert.equal(githubRepoUrl("my_org/my.plugin-1"), "https://github.com/my_org/my.plugin-1");
   for (const nonGh of [
     "",
@@ -61,9 +64,9 @@ test("githubRepoUrl resolves GitHub sources and ignores local/non-GitHub sources
     "C:\\plugins\\my-plugin",
     "C:/plugins/my-plugin",
     "https://example.com/vicuna-plugin.json",
-    "https://github.com/anslwy/vicuna-theme-lagoon/releases/download/v1.0.0/vicuna-plugin.json",
-    "https://gitlab.com/anslwy/vicuna-theme-lagoon",
-    "anslwy/vicuna/extra",
+    "https://github.com/vicuna-app/vicuna-theme-lagoon/releases/download/v1.0.0/vicuna-plugin.json",
+    "https://gitlab.com/vicuna-app/vicuna-theme-lagoon",
+    "vicuna-app/vicuna/extra",
     "only-one-segment",
     "../evil",
     "owner/..",

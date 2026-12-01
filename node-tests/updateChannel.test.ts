@@ -21,8 +21,8 @@ test("update channel normalizes to stable unless exactly dev", () => {
 
 test("each channel has its own manifest and release page", () => {
   assert.equal(updateManifestUrl("stable"), APP_UPDATE_LATEST_JSON_URL);
-  assert.equal(APP_UPDATE_LATEST_JSON_URL, "https://github.com/anslwy/vicuna/releases/latest/download/latest.json");
-  assert.equal(updateManifestUrl("dev"), "https://github.com/anslwy/vicuna/releases/download/latest/latest.json");
+  assert.equal(APP_UPDATE_LATEST_JSON_URL, "https://github.com/vicuna-app/vicuna/releases/latest/download/latest.json");
+  assert.equal(updateManifestUrl("dev"), "https://github.com/vicuna-app/vicuna/releases/download/latest/latest.json");
   assert.equal(APP_UPDATE_DEV_LATEST_JSON_URL, updateManifestUrl("dev"));
   assert.ok(updateReleasesUrl("dev").endsWith("/releases/tag/latest"));
 });

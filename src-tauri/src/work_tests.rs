@@ -801,11 +801,11 @@ mod work_tests {
             "tag_name": "latest",
             "published_at": "2026-10-28T18:29:59Z",
             "updated_at": "2026-10-31T15:53:28Z",
-            "html_url": "https://github.com/anslwy/vicuna/releases/tag/latest",
+            "html_url": "https://github.com/vicuna-app/vicuna/releases/tag/latest",
             "assets": [
                 {
                     "name": "Vicuna_0.1.0_universal.dmg",
-                    "browser_download_url": "https://github.com/anslwy/vicuna/releases/download/latest/Vicuna_0.1.0_universal.dmg",
+                    "browser_download_url": "https://github.com/vicuna-app/vicuna/releases/download/latest/Vicuna_0.1.0_universal.dmg",
                     "size": 123,
                     "created_at": "2026-10-31T15:53:27Z",
                     "updated_at": "2026-10-31T15:53:28Z"

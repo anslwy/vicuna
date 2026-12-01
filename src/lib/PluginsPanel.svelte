@@ -463,7 +463,7 @@
           <button class="pl-btn" data-testid="plugin-page-next" disabled={paged.page >= paged.pages} onclick={() => (page = paged.page + 1)} aria-label="Next page">Next ›</button>
         </nav>
       {/if}
-      <p class="pl-muted pl-foot">From the <a href="https://github.com/anslwy/vicuna-plugins" target="_blank" rel="noopener noreferrer">Vicuna plugin index</a>{#if catalog.skipped} · {catalog.skipped} invalid {catalog.skipped === 1 ? "entry" : "entries"} hidden{/if}. Plugins are made by their authors; install only what you trust.</p>
+      <p class="pl-muted pl-foot">From the <a href="https://github.com/vicuna-app/vicuna-plugins" target="_blank" rel="noopener noreferrer">Vicuna plugin index</a>{#if catalog.skipped} · {catalog.skipped} invalid {catalog.skipped === 1 ? "entry" : "entries"} hidden{/if}. Plugins are made by their authors; install only what you trust.</p>
     {/if}
   {:else}
   <p class="pl-muted">Install plugins from a GitHub repo (<code>owner/repo</code> or its URL — private repos use the server's <code>gh</code> sign-in), a local folder path, or a direct <code>vicuna-plugin.json</code> link. Plugins can add themes, side panels, Work harnesses, MCP servers, and messaging bridges.</p>

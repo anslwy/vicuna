@@ -3,7 +3,7 @@ name = "vicuna"
 version = "0.1.5"
 description = "Vicuna — minimal desktop app for coding agents (Work) and Ollama chat"
 authors = ["you"]
-license = "Apache-2.0"
+license = "MIT"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

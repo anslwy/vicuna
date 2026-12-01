@@ -80,7 +80,7 @@ export function openRouterUsageText(info: OpenRouterKeyInfo): string {
   return bits.join(" · ");
 }
 
-export const SERVER_SETUP_CMD = "curl -fsSL https://github.com/anslwy/vicuna/releases/latest/download/install-cli.sh | sh\nvicuna serve --tailscale";
+export const SERVER_SETUP_CMD = "curl -fsSL https://github.com/vicuna-app/vicuna/releases/latest/download/install-cli.sh | sh\nvicuna serve --tailscale";
 
 export type RemoteHit = ServerChatHit & { serverId: string; serverName: string };
 

@@ -437,12 +437,12 @@
                 {#if behind && asset}
                   <div class="browse-actions">
                     <button class="mini-btn primary" data-testid="update-install-btn" disabled={updateOp !== null} onclick={() => void onApplyUpdate()}>{updateOp === "download" ? "Downloading…" : `Download ${asset.name} (${formatAssetSize(asset.size)})`}</button>
-                    <button class="mini-btn" data-testid="update-notes-btn" onclick={() => void onOpenExternal(updateRelease?.htmlUrl ?? "https://github.com/anslwy/vicuna/releases/latest")}>Release notes</button>
+                    <button class="mini-btn" data-testid="update-notes-btn" onclick={() => void onOpenExternal(updateRelease?.htmlUrl ?? "https://github.com/vicuna-app/vicuna/releases/latest")}>Release notes</button>
                   </div>
                 {:else if behind}
                   <span class="setting-note">No installer for this platform in {updateRelease.tag} — see the release notes.</span>
                   <div class="browse-actions">
-                    <button class="mini-btn" data-testid="update-notes-btn" onclick={() => void onOpenExternal(updateRelease?.htmlUrl ?? "https://github.com/anslwy/vicuna/releases/latest")}>Release notes</button>
+                    <button class="mini-btn" data-testid="update-notes-btn" onclick={() => void onOpenExternal(updateRelease?.htmlUrl ?? "https://github.com/vicuna-app/vicuna/releases/latest")}>Release notes</button>
                   </div>
                 {:else}
                   <span class="setting-note" data-testid="update-uptodate">You're up to date.</span>

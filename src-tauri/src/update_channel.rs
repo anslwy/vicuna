@@ -11,8 +11,8 @@
 
 use std::path::Path;
 
-pub const STABLE_ENDPOINT: &str = "https://github.com/anslwy/vicuna/releases/latest/download/latest.json";
-pub const DEV_ENDPOINT: &str = "https://github.com/anslwy/vicuna/releases/download/latest/latest.json";
+pub const STABLE_ENDPOINT: &str = "https://github.com/vicuna-app/vicuna/releases/latest/download/latest.json";
+pub const DEV_ENDPOINT: &str = "https://github.com/vicuna-app/vicuna/releases/download/latest/latest.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateChannel {
@@ -223,8 +223,8 @@ mod tests {
         assert_eq!(UpdateChannel::parse(Some("dev")), UpdateChannel::Dev);
         assert_eq!(UpdateChannel::parse(Some(" DEV ")), UpdateChannel::Dev);
         assert_eq!(UpdateChannel::parse(Some("devv")), UpdateChannel::Stable);
-        assert_eq!(UpdateChannel::Stable.endpoint(), "https://github.com/anslwy/vicuna/releases/latest/download/latest.json");
-        assert_eq!(UpdateChannel::Dev.endpoint(), "https://github.com/anslwy/vicuna/releases/download/latest/latest.json");
+        assert_eq!(UpdateChannel::Stable.endpoint(), "https://github.com/vicuna-app/vicuna/releases/latest/download/latest.json");
+        assert_eq!(UpdateChannel::Dev.endpoint(), "https://github.com/vicuna-app/vicuna/releases/download/latest/latest.json");
     }
 
     #[test]

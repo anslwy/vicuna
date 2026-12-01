@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the `vicuna` CLI (the optional headless server) from a GitHub release.
 #
-#   curl -fsSL https://github.com/anslwy/vicuna/releases/latest/download/install-cli.sh | sh
+#   curl -fsSL https://github.com/vicuna-app/vicuna/releases/latest/download/install-cli.sh | sh
 #   vicuna serve --tailscale
 #
 # Env: VICUNA_VERSION=0.0.12 (default: latest release), VICUNA_INSTALL_DIR
@@ -9,7 +9,7 @@
 # No sudo: everything lands in your home folder.
 set -eu
 
-REPO="anslwy/vicuna"
+REPO="vicuna-app/vicuna"
 DIR="${VICUNA_INSTALL_DIR:-$HOME/.local/bin}"
 
 say() { printf '%s\n' "$*"; }

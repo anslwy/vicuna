@@ -32,5 +32,5 @@ test("formats install errors with manual fallback", () => {
 });
 
 test("update manifest lives on the newest stable GitHub release", () => {
-  assert.equal(APP_UPDATE_LATEST_JSON_URL, "https://github.com/anslwy/vicuna/releases/latest/download/latest.json");
+  assert.equal(APP_UPDATE_LATEST_JSON_URL, "https://github.com/vicuna-app/vicuna/releases/latest/download/latest.json");
 });

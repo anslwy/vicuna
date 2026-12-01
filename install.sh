@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="${VICUNA_REPO:-anslwy/vicuna}"
+REPO="${VICUNA_REPO:-vicuna-app/vicuna}"
 TAG="${1:-${VICUNA_VERSION:-}}"
 OS="$(uname -s)"
 ARCH="$(uname -m)"

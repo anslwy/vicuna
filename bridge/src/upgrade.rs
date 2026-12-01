@@ -11,7 +11,7 @@ use std::process::Command;
 
 use crate::server;
 
-const REPO: &str = "anslwy/vicuna";
+const REPO: &str = "vicuna-app/vicuna";
 
 /// `stable` = newest versioned release; `dev` = the rolling `latest`
 /// prerelease rebuilt from every push to main.
@@ -519,9 +519,9 @@ mod tests {
         assert_eq!(p(&["--dev", "--stable"]).unwrap().channel, Channel::Stable);
         assert!(p(&["--channel"]).is_err());
         assert!(p(&["--channel", "nightly"]).is_err());
-        assert_eq!(Channel::Dev.download_base(None), "https://github.com/anslwy/vicuna/releases/download/latest");
-        assert_eq!(Channel::Dev.download_base(Some("v1.0.0")), "https://github.com/anslwy/vicuna/releases/download/latest");
-        assert_eq!(Channel::Stable.download_base(Some("v0.0.100")), "https://github.com/anslwy/vicuna/releases/download/v0.0.100");
+        assert_eq!(Channel::Dev.download_base(None), "https://github.com/vicuna-app/vicuna/releases/download/latest");
+        assert_eq!(Channel::Dev.download_base(Some("v1.0.0")), "https://github.com/vicuna-app/vicuna/releases/download/latest");
+        assert_eq!(Channel::Stable.download_base(Some("v0.0.100")), "https://github.com/vicuna-app/vicuna/releases/download/v0.0.100");
     }
 
     #[test]
