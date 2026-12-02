@@ -734,6 +734,27 @@ mod work_tests {
     }
 
     #[tokio::test]
+    async fn chunked_import_appends_renames_and_aborts() {
+        let d = std::env::temp_dir().join(format!("vicuna-chunk-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&d).unwrap();
+        let root = d.to_string_lossy().to_string();
+        // "hello " + "world" in two chunks
+        assert_eq!(work_import_chunk_logic(root.clone(), "big/f.txt".into(), "aGVsbG8g".into(), 0, false).await.unwrap(), 6);
+        assert!(!d.join("big/f.txt").exists(), "target only appears on the last chunk");
+        assert!(work_import_chunk_logic(root.clone(), "big/f.txt".into(), "d29ybGQ=".into(), 3, true).await.is_err(), "offset must match");
+        assert_eq!(work_import_chunk_logic(root.clone(), "big/f.txt".into(), "d29ybGQ=".into(), 6, true).await.unwrap(), 11);
+        assert_eq!(std::fs::read_to_string(d.join("big/f.txt")).unwrap(), "hello world");
+        assert!(!d.join("big/.f.txt.vicuna-upload").exists());
+        // cancelled upload leaves nothing behind
+        work_import_chunk_logic(root.clone(), "g.bin".into(), "aGk=".into(), 0, false).await.unwrap();
+        assert!(d.join(".g.bin.vicuna-upload").exists());
+        work_import_abort_logic(root.clone(), "g.bin".into()).await.unwrap();
+        assert!(!d.join(".g.bin.vicuna-upload").exists());
+        assert!(work_import_chunk_logic(root.clone(), "../evil".into(), "aGk=".into(), 0, true).await.is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
     async fn upload_stage_and_read_roundtrip() {
         let sid = format!("test-session-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
         let _ = std::fs::remove_dir_all(upload_session_dir(&sid).unwrap_or_default());
