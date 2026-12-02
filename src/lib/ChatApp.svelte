@@ -54,7 +54,7 @@
   import { workContextTokens, workWindowSource, harnessSpent } from "$lib/ctxUsage";
   import { followUpSendsNow, parseSendNow, runningPlaceholder, queuedHint, queuedFromLabel, mergeQueued, type QueuedFrom } from "$lib/followUp";
   import { promptHistoryStepDir, historyCaretPos } from "$lib/promptHistory";
-  import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, liveWorkTurnsOrNull, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
+  import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, sanitizeRelPath, importWorkFile, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, liveWorkTurnsOrNull, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
   import { workTurnReconcileAction } from "$lib/workReconcile";
   import Tooltip from "$lib/Tooltip.svelte";
   import GitPanel from "$lib/GitPanel.svelte";
@@ -5449,6 +5449,98 @@
     }
   }
 
+  /** explorer uploads (right-click → Upload, or drop on the panel): files
+   *  are copied into the workspace one by one through `work_import_file`
+   *  (desktop, server or bridge); progress + Cancel show in the panel */
+  let expUpload = $state<{ done: number; total: number; bytes: number; totalBytes: number; current: string; target: string; failed: number; cancel: boolean } | null>(null);
+  let expUploadDir = "";
+  let expUploadFilesEl = $state<HTMLInputElement | null>(null);
+  let expUploadFolderEl = $state<HTMLInputElement | null>(null);
+
+  /** target folder for a menu row: a dir itself, a file's parent, "" = root */
+  function uploadDirFor(path: string, isDir: boolean): string {
+    if (!path) return "";
+    if (isDir) return path;
+    const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    return i > 0 ? path.slice(0, i) : "";
+  }
+
+  function pickExpUpload(folder: boolean) {
+    const p = expCtx;
+    expUploadDir = p ? uploadDirFor(p.path, p.isDir) : "";
+    closeExpCtx();
+    (folder ? expUploadFolderEl : expUploadFilesEl)?.click();
+  }
+
+  async function onExpUploadPicked(e: Event) {
+    const el = e.target as HTMLInputElement;
+    const files = el.files ? [...el.files] : [];
+    el.value = "";
+    const entries = files
+      .map((f) => ({ path: sanitizeRelPath((f as any).webkitRelativePath || f.name), file: f }))
+      .filter((x) => x.path);
+    await uploadToWorkspace(entries, expUploadDir);
+  }
+
+  async function onExpDrop(e: DragEvent, dir: string) {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    try {
+      const entries = await collectDropEntries(dt);
+      if (!entries.length) {
+        flashExpNotice("Nothing to upload in that drop.");
+        return;
+      }
+      await uploadToWorkspace(entries, dir);
+    } catch (err: any) {
+      flashExpNotice(typeof err === "string" ? err : (err?.message ?? String(err)));
+    }
+  }
+
+  async function uploadToWorkspace(entries: { path: string; file: File }[], dir: string) {
+    const root = explorerRoot.trim();
+    if (!root) {
+      flashExpNotice("Pick a workspace folder first.");
+      return;
+    }
+    if (expUpload) {
+      flashExpNotice("An upload is already running — wait or cancel it first.");
+      return;
+    }
+    if (!entries.length) return;
+    const where = dir || explorerRootBase || "workspace";
+    const up = { done: 0, total: entries.length, bytes: 0, totalBytes: entries.reduce((n, x) => n + x.file.size, 0), current: "", target: where, failed: 0, cancel: false };
+    expUpload = up;
+    const errors: string[] = [];
+    for (const en of entries) {
+      if (expUpload?.cancel) break;
+      const rel = dir ? `${dir}/${en.path}` : en.path;
+      expUpload.current = en.path;
+      try {
+        if (en.file.size > 16 * 1024 * 1024) throw new Error("over 16MB");
+        await importWorkFile(root, rel, await fileToBase64(en.file));
+      } catch (err: any) {
+        expUpload.failed += 1;
+        errors.push(`${en.path}: ${typeof err === "string" ? err : (err?.message ?? String(err))}`);
+      }
+      expUpload.done += 1;
+      expUpload.bytes += en.file.size;
+    }
+    const fin = expUpload;
+    expUpload = null;
+    if (dir) collapsedDirs = collapsedDirs.filter((d) => d !== dir);
+    void loadExplorer();
+    const ok = fin.done - fin.failed;
+    const head = fin.cancel
+      ? `Upload cancelled · ${ok} of ${fin.total} uploaded to ${where}`
+      : `Uploaded ${ok} of ${fin.total} file${fin.total === 1 ? "" : "s"} to ${where}`;
+    flashExpNotice(errors.length ? `${head} · ${errors.length} failed (${errors[0]}${errors.length > 1 ? ", …" : ""})` : head, errors.length ? 9000 : 4500);
+  }
+
+  function cancelExpUpload() {
+    if (expUpload) expUpload.cancel = true;
+  }
+
   /** start inline rename of a row (menu closes first) */
   function startExpRename(path: string, name: string) {
     closeExpCtx();
@@ -9150,6 +9242,9 @@
       onCancelExpRename={cancelExpRename}
       onToggleExplorerDir={toggleExplorerDir}
       onOpenExpCtx={openExpCtx}
+      {expUpload}
+      onExpDrop={onExpDrop}
+      onCancelExpUpload={cancelExpUpload}
       onOpenInEditor={openInEditor}
       onRevealWorkPath={revealWorkPath}
     />
@@ -9191,6 +9286,7 @@
     data-testid="explorer-menu"
     style="left: {expCtx.x}px; top: {expCtx.y}px;"
   >
+    {#if expCtx.path}
     <button class="ctx-item" data-testid="explorer-open" onclick={() => void expOpenFile()}>Open</button>
     {#if !expCtx.isDir}
       <button class="ctx-item" data-testid="explorer-open-external" onclick={() => void expOpenExternal()}>Open in default app</button>
@@ -9211,8 +9307,15 @@
       <button class="ctx-item" data-testid="explorer-copy-mention" onclick={expCopyMention}>Copy mention</button>
       <button class="ctx-item" data-testid="explorer-add-chat" onclick={expAddToChat}>Add to chat</button>
     {/if}
+    {/if}
+    {#if !expCtx.path || expCtx.isDir}
+      <button class="ctx-item" data-testid="explorer-upload-files" disabled={!!expUpload} onclick={() => pickExpUpload(false)}>Upload files…</button>
+      <button class="ctx-item" data-testid="explorer-upload-folder" disabled={!!expUpload} onclick={() => pickExpUpload(true)}>Upload folder…</button>
+    {/if}
   </div>
 {/if}
+<input class="visually-hidden-input" type="file" multiple bind:this={expUploadFilesEl} onchange={(e) => void onExpUploadPicked(e)} data-testid="explorer-upload-input" tabindex="-1" aria-hidden="true" />
+<input class="visually-hidden-input" type="file" webkitdirectory bind:this={expUploadFolderEl} onchange={(e) => void onExpUploadPicked(e)} data-testid="explorer-upload-folder-input" tabindex="-1" aria-hidden="true" />
 {#if appUpdate.showUpdatePrompt && appUpdate.availableAppUpdate}
   <UpdatePromptModal
     availableAppUpdate={appUpdate.availableAppUpdate}
@@ -10032,6 +10135,7 @@
   .work-composer-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .work-composer-bar .work-badge { margin-left: 0; }
   .work-composer-bar .workspace-input { flex: 1; min-width: 0; }
+  .visually-hidden-input { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; left: -9999px; }
   .explorer-toggle-btn { position: absolute; top: 10px; right: 12px; z-index: 7; background: var(--bg); }
   .explorer-toggle-btn[aria-pressed="true"] { color: var(--accent); }
   .mcp-btn { position: relative; }

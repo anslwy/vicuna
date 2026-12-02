@@ -90,7 +90,7 @@ export interface DroppedEntry {
   file: File;
 }
 
-function sanitizeRelPath(p: string): string {
+export function sanitizeRelPath(p: string): string {
   return p
     .split("/")
     .map((s) => s.trim())

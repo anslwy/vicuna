@@ -77,6 +77,9 @@
     onCancelExpRename,
     onToggleExplorerDir,
     onOpenExpCtx,
+    expUpload,
+    onExpDrop,
+    onCancelExpUpload,
     onOpenInEditor,
     onRevealWorkPath
   }: {
@@ -132,9 +135,56 @@
     onCancelExpRename: () => void;
     onToggleExplorerDir: (path: string) => void;
     onOpenExpCtx: (ev: MouseEvent, path: string, isDir: boolean) => void;
+    expUpload: { done: number; total: number; bytes: number; totalBytes: number; current: string; target: string; failed: number; cancel: boolean } | null;
+    onExpDrop: (e: DragEvent, dir: string) => Promise<void>;
+    onCancelExpUpload: () => void;
     onOpenInEditor: (path: string) => Promise<void>;
     onRevealWorkPath: (path: string) => Promise<void>;
   } = $props();
+
+  /** drag-and-drop into the tree: hovered folder ("" = workspace root), null = no drag */
+  let dropDir = $state<string | null>(null);
+  let dropDepth = 0;
+  const isFileDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+  function parentDir(p: string): string {
+    const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+    return i > 0 ? p.slice(0, i) : "";
+  }
+  /** the folder under the pointer: a dir row itself, a file row's parent, else root */
+  function dirAt(e: DragEvent): string {
+    const row = (e.target as HTMLElement | null)?.closest?.("[data-exp-path]") as HTMLElement | null;
+    if (!row) return "";
+    const p = row.dataset.expPath ?? "";
+    return row.dataset.expDir === "1" ? p : parentDir(p);
+  }
+  function onListDragOver(e: DragEvent) {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    dropDir = dirAt(e);
+  }
+  function onListDragEnter(e: DragEvent) {
+    if (!isFileDrag(e)) return;
+    dropDepth += 1;
+    dropDir = dirAt(e);
+  }
+  function onListDragLeave() {
+    dropDepth = Math.max(0, dropDepth - 1);
+    if (dropDepth === 0) dropDir = null;
+  }
+  function onListDrop(e: DragEvent) {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dir = dirAt(e);
+    dropDepth = 0;
+    dropDir = null;
+    void onExpDrop(e, dir);
+  }
+  function fmtPct(u: { bytes: number; totalBytes: number; done: number; total: number }): number {
+    if (u.totalBytes > 0) return Math.min(100, Math.round((u.bytes / u.totalBytes) * 100));
+    return u.total ? Math.round((u.done / u.total) * 100) : 0;
+  }
 </script>
 
 <aside
@@ -325,7 +375,18 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           </button>
         </div>
-        <div class="explorer-list" data-testid="explorer-list">
+        <div
+          class="explorer-list {dropDir === '' ? 'drop-root' : ''}"
+          data-testid="explorer-list"
+          role="tree"
+          tabindex="-1"
+          aria-label="Workspace files — drop files or folders here to upload"
+          ondragenter={onListDragEnter}
+          ondragover={onListDragOver}
+          ondragleave={onListDragLeave}
+          ondrop={onListDrop}
+          oncontextmenu={(ev) => onOpenExpCtx(ev, "", true)}
+        >
           {#if explorerLoading}
             <div class="exp-empty">Loading…</div>
           {:else if explorerError}
@@ -363,8 +424,10 @@
               {:else if e.is_dir}
                 {@const collapsed = collapsedDirs.includes(e.path)}
                 <button
-                  class="exp-row exp-dir"
+                  class="exp-row exp-dir {dropDir === e.path ? 'drop-target' : ''}"
                   style="padding-left: {10 + e.depth * 14}px"
+                  data-exp-path={e.path}
+                  data-exp-dir="1"
                   data-testid="explorer-dir"
                   title={e.path}
                   onclick={() => onToggleExplorerDir(e.path)}
@@ -378,6 +441,7 @@
                 <button
                   class="exp-row exp-file"
                   style="padding-left: {10 + e.depth * 14}px"
+                  data-exp-path={e.path}
                   data-testid="explorer-file"
                   title={e.path}
                   onclick={() => void onOpenInEditor(e.path)}
@@ -393,6 +457,19 @@
             {/each}
           {/if}
         </div>
+        {#if dropDir !== null}
+          <div class="exp-drop-pill" data-testid="explorer-drop-pill">Drop to upload into {dropDir || explorerRootBase || "workspace"}</div>
+        {/if}
+        {#if expUpload}
+          <div class="exp-upload" data-testid="explorer-upload" role="status">
+            <div class="exp-upload-row">
+              <span class="exp-upload-label">{expUpload.cancel ? "Cancelling…" : `Uploading ${Math.min(expUpload.done + 1, expUpload.total)} of ${expUpload.total} to ${expUpload.target}`}</span>
+              <button class="mini-btn" data-testid="explorer-upload-cancel" disabled={expUpload.cancel} onclick={onCancelExpUpload}>Cancel</button>
+            </div>
+            <progress class="exp-upload-bar" max="100" value={fmtPct(expUpload)}></progress>
+            <div class="exp-upload-cur" title={expUpload.current}>{expUpload.current}{expUpload.failed ? ` · ${expUpload.failed} failed` : ""} · {formatSize(expUpload.bytes)} / {formatSize(expUpload.totalBytes)}</div>
+          </div>
+        {/if}
       {:else if t.kind === "plugin"}
         {@const pn = pluginPanels.find((x) => x.key === t.key)}
         {#if pn?.url}
@@ -559,6 +636,14 @@
   .exp-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .exp-file .exp-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   .exp-size { flex-shrink: 0; font-size: 11px; color: var(--faint); }
+  .explorer-list.drop-root { background: color-mix(in srgb, var(--accent) 8%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -4px; border-radius: 10px; }
+  .exp-row.drop-target { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .exp-drop-pill { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 21; background: var(--accent); color: var(--accent-fg, #fff); border-radius: 999px; padding: 5px 12px; font-size: 12px; pointer-events: none; white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
+  .exp-upload { border-top: 1px solid var(--border); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; background: var(--card); }
+  .exp-upload-row { display: flex; align-items: center; gap: 8px; }
+  .exp-upload-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .exp-upload-bar { width: 100%; height: 6px; accent-color: var(--accent); }
+  .exp-upload-cur { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .exp-empty { padding: 18px 14px; font-size: 13px; color: var(--muted); text-align: center; }
   .explorer-toast { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 20; background: var(--card); border: 1px solid var(--border-2); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 8px 12px; font-size: 12.5px; color: var(--text); pointer-events: none; text-align: center; animation: notice-in .14s ease-out; }
   @keyframes notice-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }

@@ -71,6 +71,9 @@ fn open_server_window_impl(app: &AppHandle, id: &str, title: Option<&str>, chat:
     tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App(url.into()))
         .title(format!("{} — {name}", app_title()))
         .inner_size(1200.0, 800.0)
+        // HTML5 drops (composer attach, explorer upload) need the native
+        // file-drop handler off, or the webview swallows every file drop
+        .disable_drag_drop_handler()
         .build()
         .map_err(|e| format!("cannot open window: {e}"))?;
     Ok(())
