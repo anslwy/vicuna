@@ -54,7 +54,7 @@
   import { workContextTokens, workWindowSource, harnessSpent } from "$lib/ctxUsage";
   import { followUpSendsNow, parseSendNow, runningPlaceholder, queuedHint, queuedFromLabel, mergeQueued, type QueuedFrom } from "$lib/followUp";
   import { promptHistoryStepDir, historyCaretPos } from "$lib/promptHistory";
-  import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, sanitizeRelPath, importWorkFile, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, liveWorkTurnsOrNull, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
+  import { formatToolCallHead, formatToolCallTail, formatToolResult, formatAskRecord, formatDisplayNote, listWorkTree, collectDropEntries, sanitizeRelPath, importWorkChunk, abortWorkImport, fileToBase64, stageUploadFile, renameWorkFile, deleteWorkFile, openWorkPathExternal, spawnTerm, writeTerm, resizeTerm, killTerm, completeMentionText, estimateWorkTokens, startWorkAgentTurn, stopWorkAgentTurn, workTurnLive, liveWorkTurns, liveWorkTurnsOrNull, attachWorkAgentTurn, attachWorkAgentSnapshot, queueWorkAgentMsg, removeWorkAgentMsg, answerWorkAgentAsk, ASK_LATER, workEngineInfo as fetchWorkEngineInfo, workAccountSupport, addWorkAccount, renameWorkAccount, removeWorkAccount, workSendGate, workReplyModel, listWorkModels, setWorkModel, selectWorkEngine, setWorkApproval, setWorkSendNow, sendWorkAgentNow, engineId, engineLabel, workEngineChoices, workEngineMenuItems, opencodeModelChoices, fetchWorkUsage, usageMeterTone, usageTabs, usageHoverRows, usageGaugeFrac, USAGE_POLL_INTERVAL_MS, formatUsageAge, isUsageStale, usagePollOrder, parseUsageCache, type WorkTreeEntry, type WorkAgentEvent, type WorkEngineInfo, type OpencodeModels, type WorkUsageReport } from "$lib/work";
   import { workTurnReconcileAction } from "$lib/workReconcile";
   import Tooltip from "$lib/Tooltip.svelte";
   import GitPanel from "$lib/GitPanel.svelte";
@@ -5516,15 +5516,29 @@
       if (expUpload?.cancel) break;
       const rel = dir ? `${dir}/${en.path}` : en.path;
       expUpload.current = en.path;
+      const startBytes = expUpload.bytes;
       try {
-        if (en.file.size > 16 * 1024 * 1024) throw new Error("over 16MB");
-        await importWorkFile(root, rel, await fileToBase64(en.file));
+        // 4MB chunks: any file size, byte-level progress, cancel mid-file
+        const CHUNK = 4 * 1024 * 1024;
+        let off = 0;
+        do {
+          if (expUpload.cancel) {
+            await abortWorkImport(root, rel).catch(() => {});
+            break;
+          }
+          const end = Math.min(off + CHUNK, en.file.size);
+          await importWorkChunk(root, rel, await fileToBase64(en.file.slice(off, end)), off, end >= en.file.size);
+          off = end;
+          expUpload.bytes = startBytes + off;
+        } while (off < en.file.size);
       } catch (err: any) {
         expUpload.failed += 1;
         errors.push(`${en.path}: ${typeof err === "string" ? err : (err?.message ?? String(err))}`);
+        await abortWorkImport(root, rel).catch(() => {});
       }
+      if (expUpload.cancel && expUpload.bytes - startBytes < en.file.size) break;
       expUpload.done += 1;
-      expUpload.bytes += en.file.size;
+      expUpload.bytes = startBytes + en.file.size;
     }
     const fin = expUpload;
     expUpload = null;

@@ -79,7 +79,7 @@ pub(crate) use ollama::{
 pub use web_fetch::{work_fetch_url_logic, WorkFetchContent};
 pub use work_fs::{
     fs_list_dirs_logic, is_scratch_workspace, work_canonical_root, work_delete_logic,
-    work_ensure_scratch_workspace_logic, work_exec_logic, work_grep_logic, work_import_file_logic,
+    work_ensure_scratch_workspace_logic, work_exec_logic, work_grep_logic, work_import_file_logic, work_import_chunk_logic, work_import_abort_logic,
     work_join, work_join_allow_temp, work_list_dir_logic, work_read_chunk_logic,
     work_read_file_logic, work_read_image_logic, work_rename_logic, work_tree_logic,
     work_validate_root_logic, work_write_file_logic, WorkDirEntry, WorkExecResult, WorkFileContent,
@@ -186,6 +186,8 @@ pub fn run() {
             work_fs::work_list_dir,
             work_fs::work_tree,
             work_fs::work_import_file,
+            work_fs::work_import_chunk,
+            work_fs::work_import_abort,
             work_fs::work_rename,
             work_fs::work_delete,
             updates_uploads::upload_stage_file,

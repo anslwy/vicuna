@@ -366,6 +366,64 @@ pub async fn work_import_file_logic(root: String, path: String, base64: String) 
     Ok(path.trim().to_string())
 }
 
+/// Partial-file sibling used while a chunked import is in flight.
+fn import_part_path(full: &std::path::Path) -> std::path::PathBuf {
+    let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    full.with_file_name(format!(".{name}.vicuna-upload"))
+}
+
+/// Chunked import for files of any size: chunks (≤16MB each) are appended
+/// in order to a hidden `.<name>.vicuna-upload` sibling (`offset` must equal
+/// the bytes already written, `offset == 0` starts over), and the final
+/// chunk (`last`) renames it onto the target. Returns bytes written so far.
+pub async fn work_import_chunk_logic(root: String, path: String, base64: String, offset: u64, last: bool) -> Result<u64, String> {
+    use std::io::Write;
+    const CAP: usize = 16 * 1024 * 1024;
+    let bytes = decode_base64(&base64).map_err(|_| "invalid file data".to_string())?;
+    if bytes.len() > CAP {
+        return Err("chunk too large (max 16MB)".to_string());
+    }
+    let canon = work_canonical_root(root.trim())?;
+    let full = work_join(&canon, &path)?;
+    if full.is_dir() {
+        return Err("cannot overwrite a folder".to_string());
+    }
+    let parent = full.parent().ok_or_else(|| "invalid path".to_string())?;
+    if !parent.starts_with(&canon) {
+        return Err("path escapes the workspace".to_string());
+    }
+    std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folders: {e}"))?;
+    let part = import_part_path(&full);
+    let mut f = if offset == 0 {
+        std::fs::File::create(&part)
+    } else {
+        let have = std::fs::metadata(&part).map(|m| m.len()).map_err(|_| "upload was interrupted — start again".to_string())?;
+        if have != offset {
+            return Err(format!("upload out of sync (have {have} bytes, chunk at {offset})"));
+        }
+        std::fs::OpenOptions::new().append(true).open(&part)
+    }
+    .map_err(|e| format!("cannot write file: {e}"))?;
+    f.write_all(&bytes).map_err(|e| format!("cannot write file: {e}"))?;
+    drop(f);
+    let total = offset + bytes.len() as u64;
+    if last {
+        std::fs::rename(&part, &full).map_err(|e| format!("cannot finish file: {e}"))?;
+    }
+    Ok(total)
+}
+
+/// Drop a cancelled chunked import's partial file (no-op when absent).
+pub async fn work_import_abort_logic(root: String, path: String) -> Result<(), String> {
+    let canon = work_canonical_root(root.trim())?;
+    let full = work_join(&canon, &path)?;
+    let part = import_part_path(&full);
+    if part.is_file() {
+        std::fs::remove_file(&part).map_err(|e| format!("cannot remove partial file: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Minimal standard-alphabet base64 decoder (avoids a new dependency for
 /// the single import-file path). Rejects whitespace-tolerant input with
 /// bad characters or misplaced padding.
@@ -1044,6 +1102,16 @@ pub(crate) async fn work_rename(root: String, path: String, new_name: String) ->
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn work_delete(root: String, path: String) -> Result<(), String> {
     work_delete_logic(root, path).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn work_import_chunk(root: String, path: String, base64: String, offset: u64, last: bool) -> Result<u64, String> {
+    work_import_chunk_logic(root, path, base64, offset, last).await
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn work_import_abort(root: String, path: String) -> Result<(), String> {
+    work_import_abort_logic(root, path).await
 }
 
 #[cfg_attr(feature = "desktop", tauri::command)]

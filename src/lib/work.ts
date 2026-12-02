@@ -39,6 +39,16 @@ export async function importWorkFile(root: string, path: string, base64: string)
   return await invokeCmd<string>("work_import_file", { root, path, base64 });
 }
 
+/** Chunked import (any size): append `base64` at `offset`; `last` finishes the file. */
+export async function importWorkChunk(root: string, path: string, base64: string, offset: number, last: boolean): Promise<number> {
+  return await invokeCmd<number>("work_import_chunk", { root, path, base64, offset, last });
+}
+
+/** Drop a cancelled chunked import's partial file. */
+export async function abortWorkImport(root: string, path: string): Promise<void> {
+  await invokeCmd<void>("work_import_abort", { root, path });
+}
+
 /** Rename a workspace file or folder within its own directory (desktop or bridge).
  *  Returns the new workspace-relative path. */
 export async function renameWorkFile(root: string, path: string, newName: string): Promise<string> {

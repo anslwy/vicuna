@@ -909,6 +909,17 @@ async fn dispatch(
                 .ok_or_else(|| "missing arg sessionId".to_string())?;
             Ok(serde_json::json!(crate::work_redo_logic(&st.undo, sid).await?))
         }
+        "work_import_chunk" => {
+            let offset = args.get("offset").and_then(|v| v.as_u64()).ok_or_else(|| "missing arg offset".to_string())?;
+            let last = args.get("last").and_then(|v| v.as_bool()).unwrap_or(false);
+            Ok(serde_json::json!(
+                crate::work_import_chunk_logic(s("root")?, s("path")?, s("base64")?, offset, last).await?
+            ))
+        }
+        "work_import_abort" => {
+            crate::work_import_abort_logic(s("root")?, s("path")?).await?;
+            Ok(serde_json::Value::Null)
+        }
         "work_import_file" => {
             Ok(serde_json::json!(
                 crate::work_import_file_logic(s("root")?, s("path")?, s("base64")?).await?
@@ -1668,6 +1679,8 @@ pub const API_ACTIONS: &[&str] = &[
     "work_exec_status",
     "work_fetch_url",
     "work_grep",
+    "work_import_abort",
+    "work_import_chunk",
     "work_import_file",
     "work_list_dir",
     "work_models",
