@@ -16,10 +16,6 @@ use tokio::process::Command;
 
 /// Where the "not installed" state points the user.
 pub const INSTALL_URL: &str = "https://opencode.ai/docs/#install";
-/// Oldest opencode Vicuna's Work mode is tested against (acceptance runs,
-/// QA). Older builds still run but get an "update opencode" warning: e.g.
-/// 1.3.17 (Apr 2026) rejects the config opencode.ai serves now.
-pub const MIN_VERSION: &str = "2.2.6";
 /// Explicit override for unusual installs (absolute path to the binary).
 pub const BIN_ENV: &str = "VICUNA_OPENCODE_BIN";
 const CONFIG_CONTENT_ENV: &str = "OPENCODE_CONFIG_CONTENT";
@@ -161,7 +157,7 @@ pub struct WorkEngineInfo {
     /// Other installs detection found but did not pick ("path (version)").
     #[serde(default)]
     pub others: Vec<String>,
-    /// Non-blocking warning, e.g. the version is older than MIN_VERSION.
+    /// Non-blocking warning, e.g. the saved account was removed.
     #[serde(default)]
     pub warning: Option<String>,
     /// Tool approval mode: true = ask the user, false = auto-approve.
@@ -243,14 +239,12 @@ pub async fn engine_info() -> WorkEngineInfo {
     })
     .await
     .unwrap_or((None, Vec::new()));
-    let warning = version.as_deref().and_then(outdated_warning);
     WorkEngineInfo {
         installed: true,
         missing: None,
         path: Some(found.path.display().to_string()),
         version,
         others,
-        warning,
         ..not_installed_info()
     }
 }
@@ -262,18 +256,6 @@ fn upgrade_hint_cmd(version: &str) -> &'static str {
         Some(v) if v.first().copied().unwrap_or(0) < 2 => "opencode upgrade --major",
         _ => "opencode upgrade",
     }
-}
-
-/// Warning for a version below MIN_VERSION (None when new enough/unknown).
-pub fn outdated_warning(version: &str) -> Option<String> {
-    let have = crate::exe_resolve::parse_semver(version)?;
-    let min = crate::exe_resolve::parse_semver(MIN_VERSION)?;
-    (have < min).then(|| {
-        let cmd = upgrade_hint_cmd(version);
-        format!(
-            "opencode {version} is older than {MIN_VERSION}, the oldest version Vicuna is tested with; it may reject the current opencode config. Update it: {cmd}"
-        )
-    })
 }
 
 /// Old opencode builds reject the config opencode.ai now serves
@@ -724,19 +706,12 @@ mod tests {
     }
 
 
-    /// The owner's Mac ran opencode 1.3.17: warn below the tested minimum,
-    /// using `--major` for 1.x so `opencode upgrade` doesn't stay on 1.x.
+    /// 1.x needs `--major`: plain `opencode upgrade` stays on 1.x.
     #[test]
-    fn versions_below_the_tested_minimum_warn() {
-        let w = outdated_warning("1.3.17").unwrap();
-        assert!(w.contains("1.3.17") && w.contains(MIN_VERSION) && w.contains("opencode upgrade --major"), "{w}");
-        let w2 = outdated_warning("2.1.0").unwrap();
-        assert!(w2.contains("2.1.0") && w2.contains(MIN_VERSION) && w2.contains("opencode upgrade") && !w2.contains("--major"), "{w2}");
-        assert_eq!(outdated_warning(MIN_VERSION), None);
-        assert_eq!(outdated_warning("2.10.0"), None);
-        assert_eq!(outdated_warning("garbage"), None);
+    fn upgrade_hint_uses_major_for_v1() {
+        assert_eq!(upgrade_hint_cmd("1.3.17"), "opencode upgrade --major");
+        assert_eq!(upgrade_hint_cmd("2.1.0"), "opencode upgrade");
     }
-
 
     #[test]
     fn ask_mode_makes_opencode_ask_unless_user_set_permission() {
