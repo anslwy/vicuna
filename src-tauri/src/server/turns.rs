@@ -1106,7 +1106,11 @@ async fn schedule_drop_for(st: &BridgeState, chat_id: &str) {
 /// transcript plus the live ids. Content events still queued are dropped
 /// from the channel (the snapshot already holds them, replaying would double
 /// the text); asks, session control and the terminal event stay queued.
-pub fn attach(st: &BridgeState, session_id: &str) -> Value {
+///
+/// `lazy`: pictures of earlier turns go out as references, like `chats_get`
+/// with `lazyImages`. A long lead's snapshot was 25 MB with their bytes, which
+/// timed out on slow links, so the window never showed the waiting question.
+pub fn attach(st: &BridgeState, session_id: &str, lazy: bool) -> Value {
     let Some((tid, ch, started)) = st.session_turns.lock().ok().and_then(|m| m.get(session_id).cloned()) else {
         return Value::Null;
     };
@@ -1117,7 +1121,7 @@ pub fn attach(st: &BridgeState, session_id: &str) -> Value {
     let mut out = json!({ "turnId": tid, "channel": ch, "startedMs": started });
     if let Some(rs) = rs {
         let Ok(g) = rs.lock() else { return out };
-        let snap = g.rec.snapshot();
+        let mut snap = g.rec.snapshot();
         let has_ask = !snap["pendingAsk"].is_null();
         // A reader queue of its own: the channel's queue may still be
         // followed by the client that started the turn, and sharing it split
@@ -1141,10 +1145,26 @@ pub fn attach(st: &BridgeState, session_id: &str) -> Value {
         if let Ok(mut lp) = st.last_poll.lock() {
             lp.insert(reader.clone(), std::time::Instant::now());
         }
+        drop(g);
+        if lazy {
+            lazy_snapshot(&mut snap);
+        }
         out["channel"] = json!(reader);
         out["snapshot"] = snap;
     }
     out
+}
+
+/// The live prompt and reply keep their bytes: the recorder may not have
+/// written them to the database yet, so a reference could not be resolved.
+fn lazy_snapshot(snap: &mut Value) {
+    let live = (snap["index"].as_u64().unwrap_or(0) as usize).saturating_sub(1);
+    let Some(msgs) = snap["messages"].as_array_mut() else { return };
+    let tail = msgs.split_off(live.min(msgs.len()));
+    crate::server_store::lazy_images(snap);
+    if let Some(msgs) = snap["messages"].as_array_mut() {
+        msgs.extend(tail);
+    }
 }
 
 /// A window answered an ask card: mirror its Q/A record into the recorder.
@@ -1734,7 +1754,7 @@ mod tests {
         assert_eq!(evs[0]["message"]["content"], "also run the tests");
         assert_eq!(evs[0]["from"]["title"], "Lead");
         // a window reloading while it is pending: in the snapshot, not replayed
-        let snap = attach(&st, "chat");
+        let snap = attach(&st, "chat", false);
         let pq = &snap["snapshot"]["pendingQueue"];
         assert_eq!(pq.as_array().unwrap().len(), 1);
         assert_eq!(pq[0]["from"]["id"], "lead");
@@ -1758,6 +1778,17 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    #[test]
+    fn lazy_snapshot_keeps_only_the_live_turns_picture_bytes() {
+        let img = "data:image/png;base64,AAAA";
+        let m = |role: &str| json!({"role": role, "content": "x", "images": [img]});
+        let mut snap = json!({"index": 3, "messages": [m("user"), m("assistant"), m("user"), m("assistant")]});
+        lazy_snapshot(&mut snap);
+        let got: Vec<bool> = snap["messages"].as_array().unwrap().iter().map(|m| m["images"][0] == img).collect();
+        assert_eq!(got, [false, false, true, true]);
+        assert!(snap["messages"][0]["images"][0].as_str().unwrap().starts_with("vicuna-img:"));
+    }
+
     #[tokio::test]
     async fn event_channel_records_without_polling_and_attach_does_not_replay_content() {
         let (st, rs, turn, dir) = recording().await;
@@ -1766,7 +1797,7 @@ mod tests {
         ch.send(WorkAgentEvent::Think { text: "Reasoning".into() }).unwrap();
         ch.send(WorkAgentEvent::ToolStart { name:"read".into(), args:json!({"path":"a.txt"}) }).unwrap();
         write_rec(&st, &rs, false).await;
-        let snap = attach(&st, "chat");
+        let snap = attach(&st, "chat", false);
         assert_eq!(snap["snapshot"]["pendingHead"]["name"], "read");
         let reader = snap["channel"].as_str().unwrap().to_string();
         assert!(reader.starts_with("channel~"), "attach opens a reader of its own");
