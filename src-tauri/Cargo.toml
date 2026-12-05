@@ -1,6 +1,6 @@
 [package]
 name = "vicuna"
-version = "0.1.6"
+version = "0.1.7"
 description = "Vicuna — minimal desktop app for coding agents (Work) and Ollama chat"
 authors = ["you"]
 license = "MIT"

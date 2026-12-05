@@ -1,6 +1,6 @@
 [package]
 name = "vicuna-bridge"
-version = "0.1.6"
+version = "0.1.7"
 description = "vicuna — the Vicuna CLI: `vicuna serve` (headless server for the desktop app) and the dev bridge"
 authors = ["you"]
 license = "MIT"
