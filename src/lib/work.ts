@@ -711,11 +711,14 @@ export type WorkTurnSnapshot = {
   };
 };
 
+/** Null = the server has no live turn for this session. Throws when the server
+ *  can't be reached or times out: that must never read as "the turn ended". */
 export async function attachWorkAgentSnapshot(sessionId: string): Promise<WorkTurnSnapshot | null> {
   try {
-    return ((await bridgeInvoke("work_agent_attach", { sessionId })) ?? null) as WorkTurnSnapshot | null;
-  } catch {
-    return null; // older server without the command
+    return ((await bridgeInvoke("work_agent_attach", { sessionId, lazyImages: true })) ?? null) as WorkTurnSnapshot | null;
+  } catch (e) {
+    if (/unknown bridge command/i.test(String((e as any)?.message ?? e))) return null; // older server
+    throw e;
   }
 }
 

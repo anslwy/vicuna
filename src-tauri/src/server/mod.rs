@@ -401,7 +401,7 @@ async fn dispatch(
         }
         // a window reopening a session with a live server turn: the recorded
         // transcript so far + the channel to keep following
-        "work_agent_attach" => Ok(turns::attach(st, &s("sessionId")?)),
+        "work_agent_attach" => Ok(turns::attach(st, &s("sessionId")?, args.get("lazyImages").and_then(|v| v.as_bool()) == Some(true))),
         "work_engine_info" => Ok(serde_json::to_value(crate::work_engine::engines_info().await)
             .map_err(|e| e.to_string())?),
         "work_engine_select" => Ok(serde_json::to_value(

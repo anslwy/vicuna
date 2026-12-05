@@ -23,3 +23,10 @@ test("every full session load asks for lazy images", () => {
 test("message pictures render through LazyImg", () => {
   assert.doesNotMatch(app, /<img src=\{img\}/);
 });
+
+test("attaching to a live turn asks for lazy images and never reads a failure as an ended turn", () => {
+  const work = readFileSync(root + "src/lib/work.ts", "utf8");
+  const fn = work.slice(work.indexOf("export async function attachWorkAgentSnapshot")).split("\n}\n")[0];
+  assert.match(fn, /"work_agent_attach", \{ sessionId, lazyImages: true \}/);
+  assert.match(fn, /throw e;/);
+});

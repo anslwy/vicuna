@@ -6312,7 +6312,8 @@
         if (!raw || chats.some((x) => x.id === id)) continue;
         chats = [adoptServerChat(raw), ...chats];
       }
-      const snap = await attachWorkAgentSnapshot(id);
+      // a failed attach is retried by the next 5 s pass
+      const snap = await attachWorkAgentSnapshot(id).catch(() => null);
       const c = chats.find((x) => x.id === id);
       if (!snap?.snapshot || !c || c.mode !== "work" || workTurnIds.has(id) || workRunningIds.includes(id)) continue;
       await ensureChatFull(c);
@@ -6641,6 +6642,7 @@
     let currentAgentTurnId: string | undefined = opts.attach?.turnId;
     let missing = false;
     let resyncing = false;
+    let resyncFailed = false;
 
     const onChannelGap = () => {
       if (serverPersist && isCurrentTurn() && !settling) {
@@ -6652,7 +6654,16 @@
       if (!serverPersist || !isCurrentTurn() || settling || resyncing) return;
       resyncing = true;
       try {
-        const snap = await attachWorkAgentSnapshot(chat.id);
+        let snap: Awaited<ReturnType<typeof attachWorkAgentSnapshot>>;
+        try {
+          snap = await attachWorkAgentSnapshot(chat.id);
+        } catch {
+          // unreachable or timed out, not over: settling here dropped a live
+          // turn and its question card. The next reconcile pass tries again.
+          resyncFailed = true;
+          return;
+        }
+        resyncFailed = false;
         if (!isCurrentTurn() || settling) return;
         if (!snap) {
           // Turn is no longer live on the server: settle and adopt its final transcript.
@@ -6800,7 +6811,7 @@
           currentTurnId: currentAgentTurnId,
           liveTurnId,
           previouslyMissing: missing,
-          resyncIfLive: recOpts?.resyncIfLive
+          resyncIfLive: recOpts?.resyncIfLive || resyncFailed
         });
         if (action === "keep") {
           missing = false;
